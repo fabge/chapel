@@ -1,0 +1,8 @@
+# Chapel 3D-print model — main dependencies only (pip resolves the rest). Python 3.12.
+#   python -m venv .venv && . .venv/bin/activate
+#   pip install -r requirements.txt
+#   python build_chapel.py && python preview.py
+
+trimesh[easy]   # mesh construction + STL export; [easy] pulls numpy, scipy, networkx, shapely
+manifold3d      # boolean/CSG engine used by trimesh (union / difference)
+matplotlib      # headless preview rendering (preview.py)
