@@ -66,6 +66,47 @@ try {
   );
   await page.click("#aisle");
   await page.evaluate(() => new Promise(requestAnimationFrame));
+  const walking = await frame();
+  await page.keyboard.press("f");
+  const altitude = async () =>
+    parseFloat(await page.locator("#height").innerText());
+  await page.waitForFunction(
+    () => parseFloat(document.querySelector("#height").innerText) > 20,
+  );
+  const startHeight = await altitude();
+  const aerial = await frame();
+  assert.ok(!walking.equals(aerial));
+  await page.keyboard.down("Space");
+  await page.waitForTimeout(500);
+  await page.keyboard.up("Space");
+  const raised = await altitude();
+  assert.ok(raised > startHeight);
+  await page.keyboard.down("Shift");
+  await page.waitForTimeout(500);
+  await page.keyboard.up("Shift");
+  assert.ok((await altitude()) < raised);
+  await page.keyboard.press("Escape");
+  assert.ok(
+    walking.equals(await frame()),
+    "Escape should restore the walking camera",
+  );
+  await page.tap("#flight");
+  const rise = await page.getByRole("button", { name: "Rise" }).boundingBox();
+  await input.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: rise.x + 10, y: rise.y + 10 }],
+  });
+  await page.waitForTimeout(500);
+  await input.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  assert.ok((await altitude()) > startHeight);
+  await page.tap("#flight");
+  assert.ok(
+    walking.equals(await frame()),
+    "Walk should restore the walking camera",
+  );
   await page.keyboard.press("r");
   page.once("dialog", (dialog) => dialog.accept("Check altar"));
   const download = page.waitForEvent("download");

@@ -2,6 +2,8 @@
 
 Open [Walk.html](Walk.html) in a WebGL 2 browser. Hold **W** from **Approach** to follow the path around the cross and through the doorway. Looking around or strafing switches to manual steering. **Cross** places you in the forecourt. Drag to look around, use **A/S/D** to move left, back and right, or use the on-screen arrows. **Approach** and **Inside** reset the view. **Ceiling** looks up at the eight-bulb brass chandelier. The file works offline.
 
+Choose **Fly** or press **F** for an aerial view. Drag to look, use **WASD** or the arrows to move horizontally and hold **Space** to rise or **Shift** to descend. Touch controls include **Rise** and **Lower**. Flight passes through buildings and trees. Press **Esc**, **F** or **Walk** to return to the saved walking view.
+
 [Blender scene](chapel.blend) · [Approach](approach.png) · [Forecourt](forecourt.png) · [Rear garden](grounds.png) · [Interior](interior.png) · [Chandelier](fixture.png) · [Print model](chapel.stl) · [Photo comparison](compare.png)
 
 In Blender 4.5, press Space to play the camera path at 24 fps. Use rendered shading to see the packed artwork and lighting. The browser shares the geometry and uses real-time lighting with simplified collision boundaries.

@@ -160,7 +160,33 @@ function pathY(x) {
     1.37 * T.MathUtils.smoothstep(x, 15, 23)
   );
 }
+const flight = document.querySelector("#flight");
+const height = document.querySelector("#height");
+let walking;
+function setFlight(enabled) {
+  keys.clear();
+  if (enabled) {
+    walking = { position: pos.clone(), yaw, pitch, autoLook, ceilingView };
+    pos.set(19, -13, 23);
+    yaw = Math.atan2(-pos.y, pos.x);
+    pitch = Math.atan2(5 - pos.z, Math.hypot(pos.x, pos.y));
+    autoLook = ceilingView = false;
+  } else {
+    pos.copy(walking.position);
+    ({ yaw, pitch, autoLook, ceilingView } = walking);
+    walking = null;
+  }
+  document.body.classList.toggle("flying", enabled);
+  flight.textContent = enabled ? "Walk" : "Fly";
+  flight.setAttribute("aria-pressed", String(enabled));
+  onresize();
+}
+flight.onclick = () => {
+  if (fixed || selecting) resume();
+  setFlight(!walking);
+};
 function jump(x, angle) {
+  if (walking) setFlight(false);
   finish();
   fixed = false;
   ceilingView = angle > 1;
@@ -180,7 +206,13 @@ document.getElementById("ceiling").onclick = () => {
 const keys = new Set();
 onkeydown = (e) => {
   if (review && e.code === "KeyR" && !e.repeat) review.click();
-  if (e.code === "Escape") resume();
+  if (e.code === "KeyF" && !e.repeat && !e.metaKey && !e.ctrlKey)
+    flight.click();
+  if (walking && e.code === "Space") e.preventDefault();
+  if (e.code === "Escape" && !e.repeat) {
+    if (fixed || selecting) resume();
+    else if (walking) setFlight(false);
+  }
   if (fixed && e.code === "KeyB") original.hidden = false;
   keys.add(e.code);
 };
@@ -259,6 +291,7 @@ canvas.onpointerdown = (e) => {
   if (!note) return;
   renderer.render(scene, camera);
   const entry = {
+    flying: Boolean(walking),
     note,
     material,
     point: hit.point.toArray(),
@@ -296,6 +329,8 @@ if (review) {
     if (!file?.name.endsWith(".json")) return;
     const entry = JSON.parse(await file.text());
     finish();
+    if (Boolean(entry.flying) !== Boolean(walking))
+      setFlight(Boolean(entry.flying));
     window.showCamera(entry);
     if (entry.screenshot.startsWith("data:image/jpeg;base64,")) {
       original.src = entry.screenshot;
@@ -372,29 +407,40 @@ renderer.setAnimationLoop((time) => {
   const r =
     Number(keys.has("KeyD") || keys.has("ArrowRight")) -
     Number(keys.has("KeyA") || keys.has("ArrowLeft"));
-  const speed = dt * (pos.x > 6 ? 2.45 : 1.35);
+  const speed =
+    dt *
+    (walking ? 6 / Math.max(1, Math.hypot(f, r)) : pos.x > 6 ? 2.45 : 1.35);
   if (autoLook) yaw = Math.atan2(-pos.y, Math.max(1, pos.x));
   const c = Math.cos(yaw),
     s = Math.sin(yaw);
   if (r) autoLook = false;
   const x = pos.x + speed * (-f * c + r * s);
   const y = autoLook && f ? pathY(x) : pos.y + speed * (f * s + r * c);
-  if (allowed(x, pos.y)) pos.x = x;
-  if (allowed(pos.x, y)) pos.y = y;
-  pos.z =
-    1.65 +
-    0.21 *
-      T.MathUtils.clamp(
-        5.5 -
-          Math.max(
-            Math.abs(pos.x),
-            Math.abs(pos.y),
-            (Math.abs(pos.x) + Math.abs(pos.y)) / Math.SQRT2,
-          ),
-        0,
-        1,
-      );
-  if (autoLook) pitch = 0.13 + 0.19 * T.MathUtils.smoothstep(pos.x, 12, 22);
+  if (walking) {
+    const vertical =
+      Number(keys.has("Space")) -
+      Number(keys.has("ShiftLeft") || keys.has("ShiftRight"));
+    pos.set(x, y, T.MathUtils.clamp(pos.z + vertical * dt * 5, 0.5, 60));
+    const label = pos.z.toFixed(1) + " m";
+    if (height.textContent !== label) height.textContent = label;
+  } else {
+    if (allowed(x, pos.y)) pos.x = x;
+    if (allowed(pos.x, y)) pos.y = y;
+    pos.z =
+      1.65 +
+      0.21 *
+        T.MathUtils.clamp(
+          5.5 -
+            Math.max(
+              Math.abs(pos.x),
+              Math.abs(pos.y),
+              (Math.abs(pos.x) + Math.abs(pos.y)) / Math.SQRT2,
+            ),
+          0,
+          1,
+        );
+    if (autoLook) pitch = 0.13 + 0.19 * T.MathUtils.smoothstep(pos.x, 12, 22);
+  }
   camera.lookAt(pos.x - c, pos.y + s, pos.z + Math.tan(pitch));
   renderer.render(scene, camera);
 });
