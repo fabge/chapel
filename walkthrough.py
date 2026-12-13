@@ -10,14 +10,15 @@ import numpy as np
 import trimesh
 from mathutils import Vector
 
-from build_chapel import ANGLES, P, architecture, box, face_frame, octagon, rod
+from build_chapel import ANGLES, P, architecture, box, face_frame, octagon, rod, solid
+from surfaces import SCALES, bake, project
 
 colors = {
     "Trim": "b59a74",
     "Sandstone": "9b5846",
     "Copper": "476567",
     "Dark": "293236",
-    "Gold": "deaa49",
+    "Gold": "ba8139",
     "Iron": "282425",
     "Wood": "60361e",
     "Grass": "708645",
@@ -25,7 +26,7 @@ colors = {
     "Lime": "89a749",
     "Path": "ab8871",
     "Plaster": "f5e6ca",
-    "Blue": "567998",
+    "Blue": "4974a2",
     "Tile": "91705b",
     "Light": "fff2bc",
     "Linen": "fff5df",
@@ -35,9 +36,21 @@ colors = {
 }
 textures = {"Stone": 35, "Glass": 31}
 parts = []
+bake()
+for surface in SCALES:
+    colors[surface] = "ffffff"
+    textures[surface] = surface
+colors.update(Bulb="fdf5db", Groove="354f65")
+crops = {
+    "Lace": (0.15, 0.866, 0.85, 0.996),
+    "Carving": (0.22, 0.534, 0.68, 0.682),
+    "Crucifix": (0.393, 0.201, 0.524, 0.456),
+}
 
 
 def add(name, m, uv=None):
+    if name in SCALES:
+        uv = project(m, SCALES[name])
     parts.append((name, m, uv))
 
 
@@ -46,12 +59,13 @@ def panel(i, t, d, u, z, w, h):
     center = d * n + u * v + z * up
     name = f"Painting {i}"
     colors[name] = "ffffff"
-    textures[name] = i
+    textures[name] = 18 if i in crops else i
+    left, top, right, bottom = crops.get(i, (0, 0, 1, 1))
     points = [center + a * w * v / 2 + b * h * up / 2 for a, b in [(1, -1), (-1, -1), (-1, 1), (1, 1)]]
     add(
         name,
         trimesh.Trimesh(points, [[0, 1, 2], [0, 2, 3]], process=False),
-        [[0, 0], [1, 0], [1, 1], [0, 1]],
+        [[left, 1 - bottom], [right, 1 - bottom], [right, 1 - top], [left, 1 - top]],
     )
 
 
@@ -69,26 +83,62 @@ for name, m in architecture(True):
         t = np.round(r / (2 * P)) * 2 * P
         u = -np.sin(t) * m.vertices[:, 0] + np.cos(t) * m.vertices[:, 1]
         z = m.vertices[:, 2]
-        uv = np.c_[u / 14, z / 17] if name == "Stone" else np.c_[u / 9.2 + 0.5, (z - z.min()) / np.ptp(z)]
+        uv = np.c_[u / 14, z / 17] if name == "Stone" else np.c_[0.495 + 0.47 * u / np.ptp(u), 0.018 + 0.92 * (z - z.min()) / np.ptp(z)]
         add(name, m, uv)
     else:
         add(name, m)
 
 add("Tile", octagon([(39, 1.9), (39, 2.1)]))
-for i in range(-4, 5):
-    for j in range(-4, 5):
-        if max(abs(i), abs(j)) <= 3 and abs(i) + abs(j) <= 5:
-            add("Path", box(i * 10, j * 10, 2.1, 9.85, 9.85, 0.12))
+for i in range(-9, 10):
+    for j in range(-9, 10):
+        if abs(i) + abs(j) <= 13:
+            add("Tile", box(i * 4, j * 4, 2.1, 3.94, 3.94, 0.12))
+
 add("Blue", octagon([(39.2, 53.8), (39.2, 56)]))
+bulbs = []
 for t in ANGLES:
-    n, v, up = face_frame(t + P)
-    add("Dark", rod(53.8 * up, 42 * n + 53.8 * up, 0.45))
-    a = 16 * n + 39 * up
-    b = 16 * face_frame(t + 3 * P)[0] + 39 * up
-    add("Gold", rod(a, b, 0.36))
-    add("Gold", rod(a, 47 * up, 0.17))
-    add("Light", trimesh.creation.icosphere(2, 0.65).apply_translation(a))
-add("Gold", rod([0, 0, 38], [0, 0, 55], 0.32))
+    n, v, up = face_frame(t)
+    corner = face_frame(t + P)[0]
+    for r in np.arange(1, 39, 1.1):
+        a = r * n + 53.8 * up
+        add("Groove", rod(a - r * np.tan(P) * v, a + r * np.tan(P) * v, 0.036))
+    add("Dark", rod(53.65 * up, 42 * corner + 53.65 * up, 0.17))
+    for r in [8, 38.8]:
+        a = r * n + 53.6 * up
+        add("Dark", rod(a - r * np.tan(P) * v, a + r * np.tan(P) * v, 0.22))
+    rim = box(13 * np.cos(P), 0, 39, 0.48, 26 * np.sin(P) + 0.12, 0.62)
+    rim.apply_transform(trimesh.transformations.rotation_matrix(t, up))
+    add("Gold", rim)
+    a = 13 * corner + 39 * up
+    add("Gold", rod(a, 39 * up, 0.095))
+    add("Gold", rod(a, a - 0.9 * up, 0.24))
+    for drop in [0.38, 0.74, 0.88]:
+        add("Gold", rod(a - (drop - 0.05) * up, a - drop * up, 0.31))
+    bulb = a - 1.42 * up
+    bulbs.append(bulb / 10)
+    add("Bulb", trimesh.creation.icosphere(3, 0.61).apply_translation(bulb))
+    add("Light", rod(bulb - 0.14 * v, bulb + 0.14 * v, 0.045))
+add("Gold", rod([0, 0, 39], [0, 0, 54], 0.15))
+add(
+    "Gold",
+    solid(
+        [
+            (0.12, 36.5),
+            (0.38, 37),
+            (0.21, 37.5),
+            (0.66, 37.9),
+            (0.66, 38.2),
+            (0.48, 38.4),
+            (0.48, 38.7),
+            (0.94, 38.8),
+            (0.94, 39.2),
+            (0.4, 39.5),
+            (0.24, 40),
+        ],
+        32,
+    ),
+)
+add("Gold", solid([(0.23, 52.8), (0.85, 53.5), (0.85, 54)], 32))
 panel(17, np.pi, 38.7, 0, 33, 31, 42)
 for t, ids in [(ANGLES[2], [11, 10]), (ANGLES[6], [12, 13])]:
     for offset, i in zip([10, -10], ids, strict=False):
@@ -96,16 +146,28 @@ for t, ids in [(ANGLES[2], [11, 10]), (ANGLES[6], [12, 13])]:
 for t in [ANGLES[1], ANGLES[7]]:
     panel(14, t, 38.8, 0, 10, 19, 8)
 add("Marble", box(-34, 0, 7, 9, 30, 10))
-add("Linen", box(-33, 0, 12, 11, 30, 0.8))
-add("Gold", box(-34, 0, 15, 0.55, 0.55, 6))
-add("Gold", box(-34, 0, 16, 0.55, 4, 0.55))
+add("Marble", box(-34, 0, 12, 10, 31, 0.65))
+add("Marble", box(-34, 0, 11.4, 9.7, 30.6, 0.38))
+add("Linen", box(-31, 0, 12.5, 6, 18, 0.24))
+add("Linen", box(-28, 0, 11.72, 0.1, 18, 1.65))
+panel("Lace", np.pi, 27.93, 0, 11.72, 18, 1.65)
+add("Gold", box(-36, 0, 13.55, 3, 13, 2.5))
+panel("Carving", np.pi, 34.45, 0, 13.55, 13, 2.5)
+add("Wood", box(-36, 0, 17, 0.4, 0.4, 5))
+add("Wood", box(-36, 0, 18, 0.4, 3.4, 0.4))
+panel("Crucifix", np.pi, 35.73, 0, 17.33, 3.6, 5.25)
 for s in [-1, 1]:
-    for y in [8, 11]:
-        add("Linen", rod([-33, s * y, 12], [-33, s * y, 16], 0.35))
-        add(
-            "Light",
-            trimesh.creation.icosphere(2, 0.38).apply_translation([-33, s * y, 16.3]),
-        )
+    for y in [4, 10]:
+        p = np.array([-35, s * y, 14.8 if y == 4 else 12.35])
+        add("Gold", rod(p, p + up * 0.7, 0.14))
+        add("Gold", rod(p + up * 0.7, p + up * 0.82, 0.54))
+        add("Linen", rod(p + up * 0.82, p + up * 1.7, 0.41))
+    for y in [7.6, 8.5]:
+        add("Iron", rod([-26, s * y, 2], [-26, s * y, 9], 0.12))
+    for h in [5, 8, 9]:
+        add("Iron", box(-26, 0, h, 2.1, 17, 0.15))
+    for k in range(7):
+        add("Gold", rod([-26, s * (0.55 + k), 9], [-26, s * (0.55 + k), 9.44], 0.36))
     add("Wood", box(49, s * 8.6, 14, 8.5, 0.7, 24))
     for z in [6, 14, 22]:
         add("Wood", box(49, s * 8.6, z, 6.6, 1, 6.6))
@@ -160,9 +222,19 @@ for name, color in colors.items():
         if name == "Glass":
             mat.node_tree.links.new(tex.outputs[0], shader.inputs["Emission Color"])
             shader.inputs["Emission Strength"].default_value = 2
+    if name in SCALES or name == "Stone":
+        bump = mat.node_tree.nodes.new("ShaderNodeBump")
+        bump.inputs["Distance"].default_value = 0.035 if name == "Stone" else 0.004
+        bump.inputs["Strength"].default_value = 0.48
+        mat.node_tree.links.new(tex.outputs[0], bump.inputs["Height"])
+        mat.node_tree.links.new(bump.outputs[0], shader.inputs["Normal"])
+    if name == "Bulb":
+        shader.inputs["Transmission Weight"].default_value = 0.91
+        shader.inputs["Roughness"].default_value = 0.1
+        shader.inputs["IOR"].default_value = 1.46
     if name == "Light":
         shader.inputs["Emission Color"].default_value = rgb
-        shader.inputs["Emission Strength"].default_value = 6
+        shader.inputs["Emission Strength"].default_value = 22
     if name in ("Gold", "Copper"):
         shader.inputs["Metallic"].default_value = 0.55
     materials[name] = mat
@@ -189,11 +261,17 @@ sun = bpy.context.object
 sun.rotation_euler = (-sun.location).to_track_quat("-Z", "Y").to_euler()
 sun.data.energy = 4
 sun.data.angle = 0.12
-bpy.ops.object.light_add(type="POINT", location=(0, 0, 3.8))
+bpy.ops.object.light_add(type="POINT", location=(0, 0, 2.85))
 lamp = bpy.context.object.data
-lamp.energy = 540
+lamp.energy = 98
 lamp.color = (1, 0.82, 0.59)
 lamp.shadow_soft_size = 1.1
+for center in bulbs:
+    bpy.ops.object.light_add(type="POINT", location=center - [0, 0, 0.165])
+    bulb_light = bpy.context.object.data
+    bulb_light.energy = 33
+    bulb_light.color = (1, 0.81, 0.56)
+    bulb_light.shadow_soft_size = 0.13
 bpy.ops.object.camera_add()
 cam = scene.camera = bpy.context.object
 cam.data.lens = 22
@@ -202,7 +280,7 @@ for frame, pos, target in [
     (1, (22, -3, 1.65), (0, 0, 8.4)),
     (150, (10, 0, 1.65), (0, 0, 2.4)),
     (240, (4.5, 0, 1.85), (-3, 0, 2.1)),
-    (265, (2.75, 0, 1.85), (-3.9, 0, 2.48)),
+    (265, (2.75, 0, 1.85), (-3.9, 0, 2.98)),
     (320, (0, 0, 1.85), (-3.9, 0, 2.8)),
     (380, (-1, 0, 1.85), (-3.9, 0, 2.9)),
 ]:
@@ -225,7 +303,12 @@ for screen in bpy.data.screens:
 scene.frame_set(1)
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(Path("chapel.blend").resolve()), compress=True)
-for f, file in [(1, "approach"), (265, "interior")]:
+for f, file in [(1, "approach"), (265, "interior"), (320, "fixture")]:
     scene.frame_set(f)
+    if file == "fixture":
+        cam.animation_data_clear()
+        cam.location = (0.22, -0.12, 1.8)
+        cam.rotation_euler = (Vector((0, 0, 4)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+        cam.data.lens = 15
     scene.render.filepath = str(Path(file + ".png").resolve())
     bpy.ops.render.render(write_still=True)

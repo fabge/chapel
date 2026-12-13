@@ -1,4 +1,5 @@
 import * as T from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import data from "./scene.json";
 const [palette, images, parts] = data;
 const scene = new T.Scene(),
@@ -11,8 +12,12 @@ document.body.append(renderer.domElement);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFShadowMap;
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+let ceilingView = false;
 onresize = () => {
   camera.aspect = innerWidth / innerHeight;
+  camera.fov = T.MathUtils.radToDeg(
+    2 * Math.atan((ceilingView ? 1.05 : 0.615) / Math.min(1, camera.aspect)),
+  );
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
 };
@@ -30,22 +35,41 @@ for (const [name, hex] of Object.entries(palette)) {
     map.colorSpace = T.SRGBColorSpace;
     map.wrapS = map.wrapT = T.RepeatWrapping;
     mat.map = map;
+    if (hex === "ffffff" && !name.startsWith("Painting") && name !== "Glass") {
+      mat.bumpMap = map;
+      mat.bumpScale = name === "Stone" ? 0.035 : 0.005;
+    }
     if (name === "Glass") {
       mat.emissiveMap = map;
       mat.emissive.set(0xffffff);
     }
   }
   if (name === "Light") mat.emissive.set(0xffdf98);
+  if (name === "Gold" || name === "Copper") {
+    mat.metalness = 0.38;
+    mat.roughness = 0.38;
+  }
+  if (name === "Bulb") {
+    mat.transparent = true;
+    mat.opacity = 0.32;
+    mat.depthWrite = false;
+    mat.roughness = 0.14;
+    mat.emissive.set(0x856237);
+  }
   materials[name] = mat;
 }
+const groups = {};
 for (const [name, verts, faces, uv] of parts) {
   const g = new T.BufferGeometry();
   g.setAttribute("position", new T.Float32BufferAttribute(verts.flat(), 3));
   if (uv) g.setAttribute("uv", new T.Float32BufferAttribute(uv.flat(), 2));
   g.setIndex(faces.flat());
-  const mesh = new T.Mesh(g.toNonIndexed(), materials[name]);
+  (groups[name] ??= []).push(g.toNonIndexed());
+}
+for (const [name, group] of Object.entries(groups)) {
+  const mesh = new T.Mesh(mergeGeometries(group), materials[name]);
   mesh.geometry.computeVertexNormals();
-  mesh.castShadow = name !== "Grass";
+  mesh.castShadow = !["Grass", "Bulb", "Light"].includes(name);
   mesh.receiveShadow = true;
   scene.add(mesh);
 }
@@ -61,14 +85,16 @@ Object.assign(sun.shadow.camera, {
 });
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.normalBias = 0.018;
-const lamp = new T.PointLight(0xffdfb8, 15, 7);
-lamp.position.z = 3.7;
+const lamp = new T.PointLight(0xffe6c6, 9, 7);
+lamp.position.z = 2.7;
 scene.add(sun, lamp, new T.AmbientLight(0xfffaff, 1.35));
 let yaw = 0,
   pitch = 0.32,
   autoLook = true;
 const pos = camera.position;
 function jump(x, angle) {
+  ceilingView = angle > 1;
+  onresize();
   autoLook = true;
   pos.set(x, 0, 1.65);
   yaw = 0;
@@ -76,6 +102,10 @@ function jump(x, angle) {
 }
 document.getElementById("outside").onclick = () => jump(22, 0.32);
 document.getElementById("aisle").onclick = () => jump(2.75, 0.1);
+document.getElementById("ceiling").onclick = () => {
+  jump(0, 1.54);
+  autoLook = false;
+};
 jump(22, 0.32);
 const keys = new Set();
 onkeydown = (e) => keys.add(e.code);
@@ -139,7 +169,7 @@ renderer.setAnimationLoop((time) => {
         0,
         1,
       );
-  if (autoLook) pitch = 0.1 + 0.22 * T.MathUtils.clamp((pos.x - 7) / 15, 0, 1);
+  if (autoLook) pitch = 0.18 + 0.14 * T.MathUtils.clamp((pos.x - 7) / 15, 0, 1);
   camera.lookAt(pos.x - c, pos.y + s, pos.z + Math.tan(pitch));
   renderer.render(scene, camera);
 });

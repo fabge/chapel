@@ -192,6 +192,15 @@ def architecture(walk=False):
     yield "Sandstone", box(46, 0, 28, 2.5, 23, 1.3)
     yield "Sandstone", box(46, 0, 30, 2, 13, 2.8)
     yield "Sandstone", box(45, 0, 33, 2.6, 4, 4)
+    for width, depth in [(10.5, 46.6), (9.5, 46.85), (8.85, 46.7)]:
+        for sign in [-1, 1]:
+            yield "Sandstone", box(depth, sign * width, 14, 0.83, 0.68, 26)
+        yield "Sandstone", box(depth, 0, 17.5 + width, 0.83, 2 * width, 0.68)
+    for sign in [-1, 1]:
+        yield "Sandstone", box(46.4, sign * 9.85, 3, 1.4, 2.7, 6)
+    yield "Sandstone", box(45, 0, 51.8, 2, 4, 3.8)
+    yield "Sandstone", box(46, 0, 51.8, 1, 2.8, 0.65)
+    yield "Sandstone", box(46, 0, 51.8, 1, 0.65, 2.8)
     yield "Stone", difference(wall, union([*cuts, door]))
     yield (
         "Trim",
