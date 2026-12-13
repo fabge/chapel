@@ -12,9 +12,16 @@ try {
     viewport: { width: 1280, height: 720 },
   });
   const errors = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text().slice(0, 800));
+  });
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(pathToFileURL("Walk.html").href);
   await page.waitForFunction(() => window.loaded);
+  assert.equal(await page.locator("#loading").count(), 0);
+  await page.getByText("Map credits").click();
+  assert.ok(await page.getByText("dl-de/by-2-0").isVisible());
+  await page.getByText("Map credits").click();
   const input = await page.context().newCDPSession(page);
   const forward = page.getByRole("button", { name: "Forward" });
   const { x, y, width, height } = await forward.boundingBox();
@@ -129,7 +136,7 @@ try {
   await page.keyboard.up("b");
   await page.keyboard.press("Escape");
   await page.waitForSelector("output", { state: "hidden" });
-  await page.addStyleTag({ content: "aside,nav{display:none}" });
+  await page.addStyleTag({ content: "aside,nav,details{display:none}" });
   const times = {};
   for (const [name, v] of Object.entries(
     JSON.parse(readFileSync("review/cameras.json")),

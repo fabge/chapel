@@ -6,7 +6,33 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter
 
+ROUGHNESS = {
+    "Gold": 0.24,
+    "Copper": 0.55,
+    "Iron": 0.45,
+    "Marble": 0.27,
+    "Wood": 0.36,
+    "Tile": 0.4,
+    "Stone": 0.87,
+    "Glass": 0.19,
+    "Plaster": 0.86,
+    "Blue": 0.62,
+}
+RELIEF = {
+    "Wood": 0.0015,
+    "Marble": 0.0005,
+    "Tile": 0.001,
+    "Copper": 0.001,
+    "Bark": 0.012,
+    "Plaster": 0.0015,
+    "Path": 0.009,
+    "Sandstone": 0.002,
+    "Trim": 0.002,
+    "Stone": 0.018,
+}
+
 SCALES = {
+    "Blue": 20,
     "Hedge": 16,
     "Road": 20,
     "Wood": 13,
@@ -48,10 +74,17 @@ def bake():
     )
     furrows = abs(np.sin(np.pi * (x * 22 + cloud * 0.57 + flecks * 0.13)))
     save("Bark", [81, 70, 53], 0.18 * noise((22, 2)) + 0.12 * cloud + 0.1 * grit - 0.42 * np.exp(-furrows * 6))
-    save("Copper", [89, 128, 119], 0.095 * cloud + 0.09 * noise((29, 3)) + 0.08 * flecks + 0.04 * grit)
+    streaks = noise((29, 3))
+    save("Copper", [95, 137, 129], 0.11 * cloud + 0.13 * streaks + 0.06 * flecks + 0.035 * grit)
     veins = np.exp(-abs(np.sin(2 * np.pi * (x * 2 + y * 2 + 0.18 * cloud + 0.025 * flecks))) * 9)
     save("Marble", [86, 76, 58], 0.24 * cloud + 0.48 * veins + 0.1 * flecks + 0.06 * grit)
-    save("Tile", [85, 72, 58], 0.09 * cloud + 0.08 * flecks + 0.05 * grit + 0.12 * veins)
+    tiles = np.array([[0.03, -0.05, 0.08], [-0.07, 0.06, -0.02], [0.01, -0.09, 0.05]])
+    save(
+        "Tile",
+        [86, 74, 61],
+        tiles[(y * 3).astype(int), (x * 3).astype(int)] + 0.07 * cloud + 0.055 * flecks + 0.05 * grit + 0.12 * veins,
+    )
+    save("Blue", [147, 163, 180], 0.02 * grain + 0.016 * cloud + 0.01 * grit)
     save("Sandstone", [148, 82, 70], 0.045 * cloud + 0.055 * flecks + 0.09 * grit)
     save("Trim", [175, 151, 117], 0.08 * cloud + 0.09 * flecks + 0.11 * grit)
     save("Plaster", [245, 237, 220], 0.012 * cloud + 0.011 * flecks + 0.012 * grit)
@@ -66,6 +99,29 @@ def bake():
         [151, 129, 111],
         rng.normal(0, 0.1, (12, 6))[row, col.astype(int)] - 0.38 * mortar + 0.08 * grit + 0.08 * flecks,
     )
+
+    heights = {
+        "Wood": grain * 0.095 + grit * 0.035,
+        "Tile": grit * 0.045 + flecks * 0.075,
+        "Marble": flecks * 0.07 + veins * 0.1,
+        "Plaster": grit * 0.09 + flecks * 0.055,
+        "Copper": streaks * 0.08 + grit * 0.04,
+        "Bark": -0.36 * np.exp(-furrows * 6) + 0.07 * flecks,
+        "Sandstone": 0.1 * grit + 0.08 * flecks,
+        "Trim": grit * 0.11 + 0.08 * flecks,
+        "Path": -0.4 * mortar + 0.045 * grit + 0.03 * flecks,
+    }
+    stone = np.array(Image.open("textures/35.jpg").convert("L"), dtype=float) / 255
+    heights["Stone"] = np.clip(gaussian_filter(stone, 1.8) - gaussian_filter(stone, 22), -0.26, 0.18) * 1.6
+    for name, height in heights.items():
+        field = np.clip(0.5 + height, 0, 1)
+        wear = np.clip(
+            ROUGHNESS.get(name, 0.78) + 0.13 * (0.5 - field) + 0.07 * noise(9) if name != "Stone" else 0.85 - 0.17 * height,
+            0,
+            1,
+        )
+        rgb = np.stack([field, wear, field], axis=2)
+        Image.fromarray((rgb * 255).astype("uint8")).save(f"textures/{name}-surface.jpg", quality=83)
 
 
 def project(mesh, scale):

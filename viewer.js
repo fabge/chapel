@@ -1,7 +1,21 @@
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import data from "./scene.json";
-const [palette, images, parts, trees, hedges, atlas, lighting] = data;
+import compressed from "./scene.json";
+const stream = new Blob([compressed])
+  .stream()
+  .pipeThrough(new DecompressionStream("gzip"));
+const [
+  palette,
+  images,
+  parts,
+  trees,
+  hedges,
+  roughness,
+  relief,
+  atlas,
+  lighting,
+  probes,
+] = await new Response(stream).json();
 const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(63, 1, 0.025, 450);
 camera.up.set(0, 0, 1);
@@ -26,16 +40,18 @@ scene.add(
     }),
   ),
 );
-scene.fog = new T.FogExp2(0xc9dfea, 0.016);
+scene.fog = new T.Fog(0xfaf0dc, 16, 158);
 const renderer = new T.WebGLRenderer({ antialias: true });
 document.body.append(renderer.domElement);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFShadowMap;
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+let dirty = true;
 let ceilingView = false,
   fixed = false;
 onresize = () => {
   if (fixed) return;
+  dirty = true;
   camera.aspect = innerWidth / innerHeight;
   camera.fov = T.MathUtils.radToDeg(
     2 * Math.atan((ceilingView ? 1.05 : 0.615) / Math.min(1, camera.aspect)),
@@ -45,9 +61,21 @@ onresize = () => {
 };
 onresize();
 const materials = {};
+const environments = probes.map((image) => {
+  const map = new T.TextureLoader().load("data:image/jpeg;base64," + image);
+  map.mapping = T.EquirectangularReflectionMapping;
+  map.colorSpace = T.SRGBColorSpace;
+  return map;
+});
+function reflect(mat, inside) {
+  mat.envMap = environments[inside ? 0 : 1];
+  mat.envMapRotation.x = Math.PI / 2;
+  mat.envMapIntensity = inside ? 0.55 : 0.42;
+}
 for (const [name, hex] of Object.entries(palette)) {
   const mat = new T.MeshStandardMaterial({
     color: "#" + hex,
+    roughness: roughness[name] ?? 0.78,
     side: T.DoubleSide,
   });
   if (images[name]) {
@@ -57,9 +85,14 @@ for (const [name, hex] of Object.entries(palette)) {
     map.colorSpace = T.SRGBColorSpace;
     map.wrapS = map.wrapT = T.RepeatWrapping;
     mat.map = map;
-    if (hex === "ffffff" && !name.startsWith("Painting") && name !== "Glass") {
-      mat.bumpMap = map;
-      mat.bumpScale = name === "Stone" ? 0.035 : 0.005;
+    if (relief[name]) {
+      const surface = new T.TextureLoader().load(
+        "data:image/jpeg;base64," + images[name + "Surface"],
+      );
+      surface.wrapS = surface.wrapT = T.RepeatWrapping;
+      mat.bumpMap = mat.roughnessMap = surface;
+      mat.bumpScale = relief[name];
+      mat.roughness = 1;
     }
     if (name === "Glass") {
       mat.emissiveMap = map;
@@ -68,8 +101,7 @@ for (const [name, hex] of Object.entries(palette)) {
   }
   if (name === "Light") mat.emissive.set(0xffdf98);
   if (name === "Gold" || name === "Copper") {
-    mat.metalness = 0.38;
-    mat.roughness = 0.38;
+    mat.metalness = name === "Gold" ? 0.82 : 0.25;
   }
   if (name === "Bulb") {
     mat.transparent = true;
@@ -78,11 +110,13 @@ for (const [name, hex] of Object.entries(palette)) {
     mat.roughness = 0.14;
     mat.emissive.set(0x856237);
   }
+  if (roughness[name] < 0.6 || name === "Bulb")
+    reflect(mat, ["Gold", "Glass", "Bulb", "Marble", "Wood"].includes(name));
   mat.name = name;
   materials[name] = mat;
 }
 const groups = {};
-const lightMap = new T.TextureLoader().load("data:image/png;base64," + atlas);
+const lightMap = new T.TextureLoader().load("data:image/jpeg;base64," + atlas);
 lightMap.colorSpace = T.SRGBColorSpace;
 lightMap.channel = 1;
 lightMap.generateMipmaps = false;
@@ -115,26 +149,38 @@ for (const [index, [name, verts, faces, uv, instances]] of parts.entries()) {
   if (lighting[index]) {
     mesh.setAttribute("uv1", new T.Float32BufferAttribute(lighting[index], 2));
     const key = name + " interior";
-    materials[key] ??= new T.MeshBasicMaterial({
-      name,
-      color: materials[name].color,
-      map: materials[name].map,
-      side: T.DoubleSide,
-      lightMap,
-      lightMapIntensity: Math.PI * 3.1,
-    });
+    if (!materials[key]) {
+      const mat = (materials[key] = materials[name].clone());
+      if (mat.envMap) reflect(mat, true);
+      mat.lightMap = lightMap;
+      mat.lightMapIntensity = Math.PI * 6;
+      // Cycles supplies the entire diffuse term. Keep real-time specular highlights.
+      mat.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            "#include <lights_fragment_begin>",
+            "$&\nirradiance=vec3(0.0); reflectedLight.directDiffuse=vec3(0.0);",
+          )
+          .replace(
+            "#include <lights_fragment_maps>",
+            "$&\niblIrradiance=vec3(0.0);",
+          );
+      };
+    }
     (groups[key] ??= []).push(mesh);
   } else (groups[name] ??= []).push(mesh);
 }
+let terrain;
 for (const [name, group] of Object.entries(groups)) {
   const mesh = new T.Mesh(mergeGeometries(group), materials[name]);
   mesh.geometry.computeVertexNormals();
-  mesh.castShadow = !["Grass", "Bulb", "Light"].includes(name);
+  if (name === "Land") terrain = mesh;
+  mesh.castShadow = !["Grass", "Land", "Tuft", "Bulb", "Light"].includes(name);
   mesh.receiveShadow = true;
   scene.add(mesh);
 }
 const sun = new T.DirectionalLight(0xffedd4, 2.9);
-sun.position.set(13, -6, 14);
+sun.position.set(10, -5, 10);
 sun.castShadow = true;
 Object.assign(sun.shadow.camera, {
   left: -17,
@@ -147,9 +193,9 @@ sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.autoUpdate = false;
 sun.shadow.needsUpdate = true;
 sun.shadow.normalBias = 0.018;
-const lamp = new T.PointLight(0xffe6c6, 9, 7);
+const lamp = new T.PointLight(0xffe6c6, 4, 7);
 lamp.position.z = 2.7;
-scene.add(sun, lamp, new T.AmbientLight(0xfffaff, 1.35));
+scene.add(sun, lamp, new T.AmbientLight(0xfffaff, 1.05));
 let yaw = 0,
   pitch = 0.32,
   autoLook = true;
@@ -349,6 +395,9 @@ if (review) {
   };
 }
 T.DefaultLoadingManager.onLoad = () => {
+  dirty = true;
+  sun.shadow.needsUpdate = true;
+  document.getElementById("loading")?.remove();
   window.loaded = true;
 };
 
@@ -377,7 +426,18 @@ for (const b of document.querySelectorAll("[data-key]")) {
     b.onlostpointercapture =
       () => keys.delete(b.dataset.key);
 }
+const down = new T.Raycaster(new T.Vector3(), new T.Vector3(0, 0, -1));
+function ground(x, y) {
+  if (Math.hypot(x, y) < 16) return 0;
+  const origin = down.ray.origin;
+  if (origin.x !== x || origin.y !== y) {
+    origin.set(x, y, 100);
+    down.floor = down.intersectObject(terrain, false)[0].point.z + 0.14;
+  }
+  return down.floor;
+}
 function allowed(x, y) {
+  if (Math.hypot(x, y) > 140) return false;
   const a = Math.abs(x),
     b = Math.abs(y);
   const radius = Math.max(a, b, (a + b) / Math.SQRT2);
@@ -396,9 +456,15 @@ function allowed(x, y) {
   if (x < -2.7 && b < 1.7) return false;
   return !(x > -1.6 && x < 1.9 && b > 0.54 && b < 3.1);
 }
+canvas.addEventListener("webglcontextrestored", () => {
+  dirty = true;
+  sun.shadow.needsUpdate = true;
+});
+const rendered = new T.Matrix4();
 let last = 0;
 renderer.setAnimationLoop((time) => {
-  if (fixed || selecting) return renderer.render(scene, camera);
+  if (fixed) return renderer.render(scene, camera);
+  if (selecting) return;
   const dt = Math.min(0.05, (time - last) / 1000);
   last = time;
   const f =
@@ -420,13 +486,22 @@ renderer.setAnimationLoop((time) => {
     const vertical =
       Number(keys.has("Space")) -
       Number(keys.has("ShiftLeft") || keys.has("ShiftRight"));
-    pos.set(x, y, T.MathUtils.clamp(pos.z + vertical * dt * 5, 0.5, 60));
-    const label = pos.z.toFixed(1) + " m";
+    if (Math.hypot(x, y) <= 140) {
+      pos.x = x;
+      pos.y = y;
+    }
+    pos.z = T.MathUtils.clamp(
+      pos.z + vertical * dt * 5,
+      ground(pos.x, pos.y) + 0.5,
+      60,
+    );
+    const label = (pos.z - ground(pos.x, pos.y)).toFixed(1) + " m";
     if (height.textContent !== label) height.textContent = label;
   } else {
     if (allowed(x, pos.y)) pos.x = x;
     if (allowed(pos.x, y)) pos.y = y;
     pos.z =
+      ground(pos.x, pos.y) +
       1.65 +
       0.21 *
         T.MathUtils.clamp(
@@ -442,5 +517,10 @@ renderer.setAnimationLoop((time) => {
     if (autoLook) pitch = 0.13 + 0.19 * T.MathUtils.smoothstep(pos.x, 12, 22);
   }
   camera.lookAt(pos.x - c, pos.y + s, pos.z + Math.tan(pitch));
-  renderer.render(scene, camera);
+  camera.updateMatrix();
+  if (dirty || !rendered.equals(camera.matrix)) {
+    renderer.render(scene, camera);
+    rendered.copy(camera.matrix);
+    dirty = false;
+  }
 });

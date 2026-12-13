@@ -7,9 +7,9 @@ import trimesh
 from build_chapel import box, rod, solid
 
 TREES = [(106, -39), (106, 39)]
-HEDGES = [(-80, 0, 12, 222)]
+HEDGES = [(-94, 0, 12, 222)]
 for side in [-1, 1]:
-    HEDGES.extend([(124, side * 67, 16, 85), (21, side * 105, 190, 12)])
+    HEDGES.extend([(124, side * 67, 16, 85), (14, side * 105, 204, 12)])
 
 
 def relief():
@@ -67,14 +67,15 @@ def relief():
 
 
 def courtyard(add):
-    add("Grass", box(0, 0, -2, 5000, 5000, 2))
+    with np.load("landscape.npz") as site:
+        terrain = trimesh.Trimesh(10 * site["terrain"], site["faces"], process=False)
+        add("Land", terrain, site["uv"])
+        for layer, material in [("walls", "Facade"), ("roofs", "Slate")]:
+            triangles = 10 * site[layer].reshape(-1, 3)
+            add(material, trimesh.Trimesh(triangles, np.arange(len(triangles)).reshape(-1, 3), process=False))
+    add("Grass", box(18, 0, -1.05, 238, 226, 1.9))
     add("Path", box(89, 0, 0, 88, 49, 0.36))
-    for i, t in enumerate(np.linspace(0, 2 * np.pi, 24, endpoint=False)):
-        hill = trimesh.creation.icosphere(3, 1)
-        hill.apply_scale([340, 300, 51 + 19 * np.sin(7 * t)])
-        hill.apply_translation([710 * np.cos(t), 710 * np.sin(t), -28])
-        add("Field" if i % 3 else "Meadow", hill)
-    add("Road", box(152, 0, 0, 38, 1000, 0.25))
+    add("Road", box(151, 0, -0.8, 36, 310, 1.8))
     add("Sandstone", box(49, 0, 0.52, 8, 22, 1))
     add("Sandstone", box(45, 0, 1, 5, 21, 2))
     for z, w, h in [(1, 12, 1.6), (5.4, 8.8, 0.85), (6.1, 9.6, 0.6)]:
@@ -165,22 +166,63 @@ def vegetation():
                                 rng.uniform(0.46, 0.64),
                             ],
                         )
+    with np.load("landscape.npz") as site:
+        grove = site["grove"].copy()
+    grove[:, 3] *= 0.25
+    grove = np.insert(grove, 3, rng.uniform(0, 6.28, len(grove)), axis=1)
+    yield "Bark", solid([(2.3, 0), (1.2, 45)], 8), grove.tolist()
+    for name in ["Canopy", "Sunleaf"]:
+        crowns = []
+        for _ in range(19):
+            crown = trimesh.creation.icosphere(1, rng.uniform(11, 19))
+            crown.vertices *= rng.uniform(0.84, 1.15, (len(crown.vertices), 1))
+            delta = rng.normal(size=3)
+            crown.apply_translation([0, 0, 49] + delta / np.linalg.norm(delta) * rng.uniform(9, 24))
+            crowns.append(crown)
+            # Break up the silhouette with sprays extending beyond the shaded core.
+            tips = crown.vertices + crown.vertex_normals * 3
+            tangent = rng.normal(size=tips.shape) * 1.65
+            sprays = np.stack(
+                [crown.vertices - tangent, tips + tangent, tips - tangent, crown.vertices + tangent],
+                axis=1,
+            )
+            faces = np.arange(len(tips))[:, None, None] * 4 + np.array([[0, 1, 2], [0, 3, 1]])
+            crowns.append(trimesh.Trimesh(sprays.reshape(-1, 3), faces.reshape(-1, 3), process=False))
+        yield name, trimesh.util.concatenate(crowns), grove.tolist()
+
     for name in ["Leaf", "Lime", "Shade"]:
         verts = []
         faces = []
-        for _ in range(18):
+        for _ in range(13):
             axis = rng.normal(size=3)
             axis /= np.linalg.norm(axis)
-            start = axis * rng.uniform(0.3, 4.8)
+            start = axis * rng.uniform(0.3, 5)
             for k in range(5):
                 t = k * 1.257
                 d = np.array([np.cos(t), np.sin(t), rng.uniform(-0.95, 0.36)])
-                w = np.cross(up, d) * 0.38
-                mid = start + d * 0.85
+                w = np.cross(up, d) * rng.uniform(0.32, 0.54)
+                mid = start + d * 1.05
                 i = len(verts)
-                verts.extend([start, mid + w, mid + up * 0.16, mid - w, start + 1.62 * d])
+                verts.extend([start, mid + w, mid + up * 0.16, mid - w, start + 1.86 * d - up * 0.36])
                 faces.extend(
                     [[i, i + 2, i + 1], [i, i + 3, i + 2], [i + 1, i + 2, i + 4], [i + 2, i + 3, i + 4]],
                 )
-        positions = [*clusters, *hedge]
+        positions = [*clusters, *hedge[::2]]
         yield name, trimesh.Trimesh(verts, faces, process=False), positions
+
+
+def turf():
+    rng = np.random.default_rng(16)
+    verts, faces = [], []
+    for _ in range(36):
+        x, y = rng.uniform(-2, 2, 2)
+        z = rng.uniform(0.25, 0.95)
+        i = len(verts)
+        verts.extend([(x - 0.04, y, 0), (x + 0.04, y, 0), (x + 0.15, y + 0.18, z)])
+        faces.append((i, i + 1, i + 2))
+    tuft = trimesh.Trimesh(verts, faces, process=False)
+    positions = []
+    for x, y in rng.uniform([-9.7, -11], [13.2, 11], (1750, 2)):
+        if max(abs(x), abs(y), (abs(x) + abs(y)) / np.sqrt(2)) > 4.65 and not (x > 4.4 and abs(y) < 2.57):
+            positions.append([x, y, -0.012, rng.uniform(0, 6.28), rng.uniform(0.55, 1.25)])
+    return "Tuft", tuft, positions

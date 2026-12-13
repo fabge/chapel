@@ -4,6 +4,7 @@ import base64
 import io
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import bpy
 import numpy as np
@@ -12,7 +13,25 @@ from scipy.ndimage import gaussian_filter
 
 bpy.ops.wm.open_mainfile(filepath=str(Path("chapel.blend").resolve()))
 scene = bpy.context.scene
-scene.cycles.samples = 28
+# Panoramas supply view-dependent reflections beyond the diffuse bake.
+cam = scene.camera
+cam.animation_data_clear()
+cam.data.type = "PANO"
+cam.data.panorama_type = "EQUIRECTANGULAR"
+cam.rotation_euler = (np.pi / 2, 0, 0)
+scene.render.resolution_x = 1024
+scene.render.resolution_y = 512
+scene.render.image_settings.file_format = "JPEG"
+scene.render.image_settings.quality = 93
+scene.cycles.samples = 10
+probes = []
+with TemporaryDirectory() as tmp:
+    for position in [(0, 0, 2.4), (7, 0, 6)]:
+        cam.location = position
+        scene.render.filepath = str(Path(tmp) / "environment.jpg")
+        bpy.ops.render.render(write_still=True)
+        probes.append(base64.b64encode(Path(scene.render.filepath).read_bytes()).decode())
+scene.cycles.samples = 32
 source = Path("scene.json")
 data = json.loads(source.read_text())
 atlas = bpy.data.images.new("Irradiance", 2048, 2048, float_buffer=True)
@@ -61,8 +80,10 @@ rgb = pixels.reshape(2048, 2048, 4)[:, :, :3]
 # Keep empty texels outside UV islands out of the denoiser.
 weight = gaussian_filter(np.any(rgb > 0, axis=2).astype(float), 1.2)
 rgb[:] = gaussian_filter(rgb, (1.2, 1.2, 0)) / np.maximum(weight[:, :, None], 0.01)
-pixels[:, :3] = np.sqrt(np.clip(pixels[:, :3] / 4, 0, 1))
+# Encode linear irradiance in sRGB with room for bright highlights.
+rgb[:] = np.clip(rgb / 6, 0, 1)
+rgb[:] = np.where(rgb <= 0.0031308, 12.92 * rgb, 1.055 * rgb ** (1 / 2.4) - 0.055)
 stream = io.BytesIO()
-Image.fromarray((rgb[::-1] * 255).astype("uint8")).save(stream, format="PNG")
-data[5:] = [base64.b64encode(stream.getvalue()).decode(), uvs]
+Image.fromarray((rgb[::-1] * 255).astype("uint8")).save(stream, format="JPEG", quality=96, subsampling=0)
+data[7:] = [base64.b64encode(stream.getvalue()).decode(), uvs, probes]
 source.write_text(json.dumps(data, separators=(",", ":")))

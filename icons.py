@@ -20,7 +20,30 @@ for obj in scene.objects:
     if obj.type != "MESH":
         continue
     center = sum((Vector(p) for p in obj.bound_box), Vector()) / 8
-    if obj.active_material.name in {"Grass", "Road", "Path", "Field", "Meadow", "Hedge", "Bark", "Ivory", "Rose", "Lime", "Shade", "Leaf"} or center.xy.length > 5.4:
+    if (
+        obj.active_material.name
+        in {
+            "Land",
+            "Facade",
+            "Slate",
+            "Tuft",
+            "Canopy",
+            "Sunleaf",
+            "Grass",
+            "Road",
+            "Path",
+            "Field",
+            "Meadow",
+            "Hedge",
+            "Bark",
+            "Ivory",
+            "Rose",
+            "Lime",
+            "Shade",
+            "Leaf",
+        }
+        or center.xy.length > 5.4
+    ):
         obj.hide_render = True
     else:
         obj.scale.z *= 0.77
