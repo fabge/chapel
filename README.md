@@ -1,49 +1,35 @@
-# Chapel "Maria Königin des Friedens", Gerchsheim (97950) — 3D print model
+# Maria Königin des Friedens · Gerchsheim
 
-A **parametric reconstruction** of the chapel's form, not a photogrammetric scan.
-True photogrammetry needs ~30–100 overlapping photos shot in a ring + a reconstruction
-pipeline (Meshroom / RealityCapture / COLMAP); from a couple of photos that isn't
-possible. Instead this rebuilds the geometry by hand from the photos — which for a
-symmetric baroque octagon actually gives a cleaner, watertight, print-ready mesh.
+Open [Walk.html](Walk.html) in a WebGL 2 browser. Hold **W** to walk from the path through the doorway. Drag to look around, use **A/S/D** to move left, back and right, or use the on-screen arrows. **Approach** and **Inside** reset the view. The file works offline.
 
-Built 1925–27, octagonal ("Oktogon"), with a bulbous copper "welsche Haube" dome,
-a louvered lantern and a ball+cross finial. Modeled from photos (Wikipedia + Street View).
+[Blender scene](chapel.blend) · [Approach](approach.png) · [Interior](interior.png) · [Print model](chapel.stl) · [Photo comparison](compare.png)
 
-## Files
-- `chapel.stl`     — the printable mesh (watertight, ~8k triangles, 82×82×160 mm)
-- `build_chapel.py`— the parametric model. Edit the `PARAMETERS` block, re-run.
-- `preview.py`     — renders `preview.png` + `turntable.png`
-- `.venv/`         — Python env (trimesh + manifold3d + scipy + matplotlib)
+In Blender 4.5, press Space to play the camera path at 24 fps. Use rendered shading to see the packed artwork and lighting. The browser shares the geometry and uses real-time lighting with simplified collision boundaries.
 
-## Regenerate / tweak
-```bash
-cd chapel && . .venv/bin/activate
-python build_chapel.py && python preview.py
-```
-Useful knobs in `build_chapel.py`:
-- `TARGET_HEIGHT_MM` — total print height (default 160 mm)
-- `INCLUDE_FINIAL`   — set False to drop the fragile spike+cross
-- dome/lantern profiles, window size, etc.
+## Reconstruction
+
+Drawings 3 and 4 in the supplied Gerchsheim collection show a 9 m span across flats, 60 cm masonry, six tall windows and a solid altar wall. The portal and roof follow the built chapel in photos 24, 32–35 and the [side view](photos/04_side_daylight_BEST.png). Heights, furnishings, grounds and the position of the forecourt cross are estimates. The [municipal history](https://www.grossrinderfeld.de/gemeinde-und-teilorte/geschichte-und-teilorte/gerchsheim) describes the building and dedication.
+
+The numbered JPEGs in `textures/` are crops or reductions of the corresponding supplied photographs of saints, memorial tablets, the Marian painting, glass and masonry. They are embedded in both walkthrough files. Check permission before redistributing the imagery.
 
 ## Printing
-- Default size: **82 × 82 × 160 mm** (proportions fitted to photo 04). Watertight, so any slicer (Cura, Bambu, Prusa,
-  Lychee) can slice it directly; set the infill you like — it's a solid mesh.
-- **Orientation:** flat octagon base on the bed, dome up.
-- **Supports:** recommended for the underside of the dome's bulge and the lantern
-  overhang. Resin gives the crispest result; FDM works with supports.
-- **The finial (spike + ball + cross) is thin and fragile.** Options:
-  - print as-is with supports (the spike tip is ~1 mm and the cross arms ~1.5 mm at 160 mm
-    scale — resin handles this; FDM is marginal), or
-  - scale the whole model up, or
-  - set `INCLUDE_FINIAL = False` and glue on a wire/printed cross afterwards.
 
-## What's modeled vs. simplified
-- Modeled: octagonal drum + plinth, 7 capsule (stadium) windows with raised stone
-  surrounds, framed rectangular door, bulbous overhanging dome, louvered octagonal
-  lantern, onion cap, pole + ball + cross.
-- Windows/door are **blind recesses** (niches), not see-through, so the print stays a
-  solid watertight shell. The crucifix that hangs on the wall by the door in some photos
-  is a separate sculpture and is omitted.
-- Proportions are eyeballed from photos (no measured survey). The biggest unknown is the
-  real-world overall size; if you ever get a tape measurement of the octagon width and
-  the wall/dome heights, plug them into the `Z_*` / `R_BODY` values for an exact match.
+Print the solid model upright on its flat base. At 160 mm tall the footprint is about 84 × 84 mm. Check the fine roof seams, cross arms and recessed lintel in your slicer. The build checks that the exported STL reloads as one connected closed volume. Physical printability depends on your printer and settings.
+
+## Rebuild
+
+Use Python 3.11 for Blender 4.5 and Node 22 for the offline viewer. For the STL and print previews alone, install `requirements.txt` and run the first three Python scripts.
+
+```sh
+uv venv --python 3.11
+source .venv/bin/activate
+uv pip install -r requirements-blender.txt
+python build_chapel.py
+python preview.py
+python compare.py 6 -67
+python walkthrough.py
+npm ci
+npm run build
+```
+
+`build_chapel.py` defines the architecture in decimetres. `walkthrough.py` builds the open interior, saves the packed Blender file, renders both PNGs and writes the local scene data for the browser build.

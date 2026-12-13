@@ -1,171 +1,43 @@
-#!/usr/bin/env python3
-"""
-Parametric 3D model of the chapel "Maria Koenigin des Friedens", Gerchsheim (97950).
+"""Gerchsheim chapel. Geometry in decimetres, entrance facing +X."""
 
-This is NOT a photogrammetric scan (that needs dozens of ring photos + a reconstruction
-pipeline). It's a clean, watertight, parametric reconstruction of the building's FORM,
-built to be 3D printable. Octagonal baroque chapel with a bell-shaped ("welsche Haube")
-dome, a louvered lantern, and a ball+cross finial.
-
-All dimensions below are in MODEL units; the whole thing is scaled to TARGET_HEIGHT_MM
-at the end. Tweak the PARAMETERS block and re-run.
-
-Output: chapel.stl  (+ preview PNGs)
-"""
+import itertools
 
 import numpy as np
 import trimesh
 
-# --------------------------------------------------------------------------------------
-# PARAMETERS  (model units; final scaled to TARGET_HEIGHT_MM)
-# --------------------------------------------------------------------------------------
-TARGET_HEIGHT_MM = 160.0     # total printed height incl. cross
-INCLUDE_FINIAL   = True      # the thin spike+ball+cross on top (fragile to print)
-INCLUDE_WINDOWS  = True
-INCLUDE_DOOR     = True
-INCLUDE_LOUVERS  = True
-SECTIONS_ROUND   = 96        # facets for the round dome / ball
-PHASE8           = np.pi / 8  # rotate octagons so a flat face points toward +X (door side)
-
-# Proportions fitted to photos/04_side_daylight_BEST.png (near-orthographic 3/4 view).
-# KEY: the dome is WIDE and FLAT -- width:height ~1.9 -- NOT a tall bulb/onion. Measured
-# fractions of total height-to-cross: wall 0.33, dome 0.28, lantern 0.14, cap 0.09,
-# finial 0.16; body across-corners ~0.47 x height; dome eave ~0.55 (overhangs widely).
-# (Total model height-to-cross ~= 205 u, scaled to TARGET_HEIGHT_MM at the end.)
-R_BODY  = 47.5               # octagon circumradius (across-corners=95, across-flats=87.8)
-Z_PLINTH0, Z_PLINTH1 = 0.0, 4.0
-Z_BODY0,  Z_BODY1     = 4.0, 66.0      # TALL octagonal drum
-Z_DOME0               = 66.0
-Z_DOME1               = 123.0          # WIDE, FLAT "welsche Haube" dome (w:h ~1.9, NOT a bulb)
-Z_LANT0,  Z_LANT1     = 123.0, 150.0   # louvered lantern
-Z_LCAP0               = 150.0
-Z_LCAP1               = 168.0          # little onion cap
-R_LANT  = 12.0               # slender lantern
+TARGET_HEIGHT_MM = 160
+P = np.pi / 8
 
 
-# --------------------------------------------------------------------------------------
-# Mesh helpers (everything is built explicitly so the result is watertight & manifold)
-# --------------------------------------------------------------------------------------
-def revolve(profile, sections, phase=0.0):
-    """Surface of revolution about Z.
-    profile: list of (r, z) bottom->top. r==0 at an end => apex (no cap).
-    Otherwise the open ends are closed with a flat disk => watertight solid.
-    """
-    profile = [(float(r), float(z)) for r, z in profile]
-    angles = phase + np.linspace(0.0, 2.0 * np.pi, sections, endpoint=False)
-    ca, sa = np.cos(angles), np.sin(angles)
-
-    verts, faces = [], []
-    rings = []  # index info per profile level
-    for (r, z) in profile:
-        if r <= 1e-9:
-            verts.append((0.0, 0.0, z))
-            rings.append(("apex", len(verts) - 1))
-        else:
-            start = len(verts)
-            for k in range(sections):
-                verts.append((r * ca[k], r * sa[k], z))
-            rings.append(("ring", start))
-
-    def ring_face(a, b):  # connect two full rings a->b (b above a)
-        for k in range(sections):
-            k2 = (k + 1) % sections
-            faces.append((a + k, a + k2, b + k2))
-            faces.append((a + k, b + k2, b + k))
-
-    for i in range(len(rings) - 1):
-        t0, i0 = rings[i]
-        t1, i1 = rings[i + 1]
-        if t0 == "ring" and t1 == "ring":
-            ring_face(i0, i1)
-        elif t0 == "ring" and t1 == "apex":  # cap up to apex
-            for k in range(sections):
-                k2 = (k + 1) % sections
-                faces.append((i0 + k, i0 + k2, i1))
-        elif t0 == "apex" and t1 == "ring":  # apex up to ring
-            for k in range(sections):
-                k2 = (k + 1) % sections
-                faces.append((i0, i1 + k2, i1 + k))
-
-    # close open flat ends with a center vertex + fan
-    def close_end(level_idx, top):
-        t, start = rings[level_idx]
-        if t != "ring":
-            return
-        z = profile[level_idx][1]
-        c = len(verts)
-        verts.append((0.0, 0.0, z))
-        for k in range(sections):
-            k2 = (k + 1) % sections
-            if top:
-                faces.append((start + k, start + k2, c))
-            else:
-                faces.append((start + k2, start + k, c))
-
-    close_end(0, top=False)
-    close_end(len(rings) - 1, top=True)
-
-    m = trimesh.Trimesh(vertices=np.array(verts), faces=np.array(faces), process=True)
-    m.fix_normals()
-    return m
+def solid(profile, sections):
+    return trimesh.creation.revolve(
+        [(0, profile[0][1]), *profile, (0, profile[-1][1])],
+        sections=sections,
+    )
 
 
-def octa_prism(r, z0, z1):
-    return revolve([(r, z0), (r, z1)], sections=8, phase=PHASE8)
+ANGLES = np.arange(8) * 2 * P
 
 
-def sphere(cx, cy, cz, r, sections=48):
-    n = 24
-    prof = [(r * np.sin(t), cz - r * np.cos(t)) for t in np.linspace(0, np.pi, n)]
-    m = revolve(prof, sections=sections)
-    m.apply_translation((cx, cy, 0))
-    return m
+def octagon(profile):
+    mesh = solid([(r / np.cos(P), z) for r, z in profile], sections=8)
+    mesh.apply_transform(trimesh.transformations.rotation_matrix(P, [0, 0, 1]))
+    return mesh
+
+
+def box(x, y, z, a, b, c):
+    return trimesh.creation.box([a, b, c]).apply_translation([x, y, z])
+
+
+def rod(a, b, r):
+    return trimesh.creation.cylinder(r, segment=[a, b], sections=10)
 
 
 def face_frame(theta):
-    n = np.array([np.cos(theta), np.sin(theta), 0.0])      # radial (outward)
-    t = np.array([-np.sin(theta), np.cos(theta), 0.0])     # tangential
+    n = np.array([np.cos(theta), np.sin(theta), 0.0])  # radial (outward)
+    t = np.array([-np.sin(theta), np.cos(theta), 0.0])  # tangential
     z = np.array([0.0, 0.0, 1.0])
     return n, t, z
-
-
-def ellipse_cutter(theta, zc, half_w, half_h, r_inner, r_outer, sections=48):
-    """Elliptical recess poking radially into a wall face centered at angle theta.
-    half_w = tangential (horizontal) half-size, half_h = vertical half-size."""
-    n, t, z = face_frame(theta)
-    aa = np.linspace(0, 2 * np.pi, sections, endpoint=False)
-    verts, faces = [], []
-
-    def ring(radius):
-        start = len(verts)
-        base = radius * n + np.array([0, 0, zc])
-        for a in aa:
-            p = base + half_w * np.cos(a) * t + half_h * np.sin(a) * z
-            verts.append(p)
-        return start
-
-    s_in = ring(r_inner)
-    s_out = ring(r_outer)
-    for k in range(sections):
-        k2 = (k + 1) % sections
-        faces.append((s_in + k, s_in + k2, s_out + k2))
-        faces.append((s_in + k, s_out + k2, s_out + k))
-
-    def cap(start, center_r, flip):
-        c = len(verts)
-        verts.append(center_r * n + np.array([0, 0, zc]))
-        for k in range(sections):
-            k2 = (k + 1) % sections
-            if flip:
-                faces.append((start + k2, start + k, c))
-            else:
-                faces.append((start + k, start + k2, c))
-
-    cap(s_in, r_inner, flip=True)
-    cap(s_out, r_outer, flip=False)
-    m = trimesh.Trimesh(vertices=np.array(verts), faces=np.array(faces), process=True)
-    m.fix_normals()
-    return m
 
 
 def outline_cutter(theta, pts, zc, r_inner, r_outer):
@@ -180,7 +52,7 @@ def outline_cutter(theta, pts, zc, r_inner, r_outer):
     def ring(radius):
         start = len(verts)
         base = radius * n + np.array([0, 0, zc])
-        for (u, v) in pts:
+        for u, v in pts:
             verts.append(base + u * t + v * z)
         return start
 
@@ -204,7 +76,11 @@ def outline_cutter(theta, pts, zc, r_inner, r_outer):
 
     cap(s_in, r_inner, flip=True)
     cap(s_out, r_outer, flip=False)
-    mesh = trimesh.Trimesh(vertices=np.array(verts), faces=np.array(faces), process=True)
+    mesh = trimesh.Trimesh(
+        vertices=np.array(verts),
+        faces=np.array(faces),
+        process=True,
+    )
     mesh.fix_normals()
     return mesh
 
@@ -213,17 +89,11 @@ def capsule_pts(hw, hh, n=12):
     """Stadium / capsule outline: straight sides + semicircular top & bottom (radius hw)."""
     sh = hh - hw  # half-height of the straight section
     pts = []
-    for a in np.linspace(0, np.pi, n):           # top semicircle
+    for a in np.linspace(0, np.pi, n):  # top semicircle
         pts.append((hw * np.cos(a), sh + hw * np.sin(a)))
-    for a in np.linspace(np.pi, 2 * np.pi, n):   # bottom semicircle
+    for a in np.linspace(np.pi, 2 * np.pi, n):  # bottom semicircle
         pts.append((hw * np.cos(a), -sh + hw * np.sin(a)))
     return pts
-
-
-def pill_pts(hw, hh, n=10):
-    """Horizontal pill/capsule: straight top & bottom, semicircular left & right ends.
-    hw = horizontal (tangential) half, hh = vertical half (hw > hh)."""
-    return [(v, u) for (u, v) in capsule_pts(hh, hw, n)]
 
 
 def rect_pts(hw, hh):
@@ -249,133 +119,133 @@ def difference(a, b):
     return trimesh.boolean.difference([a, b], engine="manifold")
 
 
-# --------------------------------------------------------------------------------------
-# Build
-# --------------------------------------------------------------------------------------
+def dome():
+    # The standing seams follow the octagonal eaves into a rounded crown.
+    profile = [
+        (51, 63),
+        (50, 64),
+        (48, 66),
+        (46, 69),
+        (44.5, 73),
+        (43, 79),
+        (41.5, 86),
+        (39, 93),
+        (35, 100),
+        (30, 106),
+        (24, 111),
+        (17, 114.5),
+        (10, 116),
+    ]
+    roof = solid(profile, sections=96)
+
+    def radius(t, z):
+        return 1 + np.clip((100 - z) / 37, 0, 1) * (1 / np.cos((t + P) % (2 * P) - P) - 1)
+
+    x, y, z = roof.vertices.T
+    roof.vertices[:, :2] *= radius(np.arctan2(y, x), z)[:, None]
+    yield roof
+    for t in np.arange(32) * P / 2:
+        n, _, up = face_frame(t)
+        path = [r * radius(t, z) * n + z * up for r, z in profile]
+        for a, b in itertools.pairwise(path):
+            yield rod(a, b, 0.48)
+
+
+def architecture(walk=False):
+    wall = octagon([(45, 0), (45, 56)])
+    if walk:
+        wall = difference(wall, octagon([(39, -1), (39, 57)]))
+    cuts = []
+    for i, t in enumerate(ANGLES):
+        if i == 4:
+            continue
+        w, h, z = (3.8, 5.6, 42) if i == 0 else (4.6, 14.4, 30)
+        frame = outline_cutter(t, capsule_pts(w + 1.9, h + 1.9), z, 44.6, 45.85)
+        hole = outline_cutter(t, capsule_pts(w, h), z, 38 if walk else 40, 47)
+        yield "Trim", difference(frame, hole)
+        cuts.append(hole)
+        n, u, up = face_frame(t)
+        d = 41 if walk else 40
+        if walk:
+            yield "Glass", outline_cutter(t, capsule_pts(w, h), z, d - 0.1, d)
+        for offset in [0] if not walk else [-w * 0.72, 0, w * 0.72]:
+            yield (
+                "Iron",
+                rod(
+                    n * d + offset * u + (z - h) * up,
+                    n * d + offset * u + (z + h) * up,
+                    0.13 if walk else 0.56,
+                ),
+            )
+        for dz in np.linspace(w - h, h - w, 4 if i else 2):
+            yield (
+                "Iron",
+                rod(
+                    n * d - w * u + (z + dz) * up,
+                    n * d + w * u + (z + dz) * up,
+                    0.13 if walk else 0.56,
+                ),
+            )
+    portal = box(45, 0, 14, 3, 22, 28)
+    door = box(43, 0, 12.5, 12 if walk else 7, 17, 27)
+    yield "Sandstone", difference(portal, door)
+    yield "Sandstone", box(46, 0, 28, 2.5, 23, 1.3)
+    yield "Sandstone", box(46, 0, 30, 2, 13, 2.8)
+    yield "Sandstone", box(45, 0, 33, 2.6, 4, 4)
+    yield "Stone", difference(wall, union([*cuts, door]))
+    yield (
+        "Trim",
+        difference(octagon([(46, -1), (46, 1), (45, 2)]), box(45, 0, 1, 6, 18, 6)),
+    )
+    if not walk:
+        yield "Wood", box(41, 0, 13, 3, 18, 27)
+        for y in [-4.25, 4.25]:
+            for z in [4.5, 13, 21.5]:
+                yield "Wood", box(42.7, y, z, 1.3, 6.6, 6.8)
+        yield "Trim", box(45, 0, 0, 6, 23, 2)
+    yield "Sandstone", octagon([(45.6, 54), (45.6, 55.5)])
+    yield "Trim", octagon([(45, 55), (46, 57), (49, 60), (50, 61)])
+    yield "Copper", octagon([(49, 60.5), (51, 62), (51, 63.3)])
+    for part in dome():
+        yield "Copper", part
+    yield "Copper", octagon([(10.6, 115), (10.6, 119), (9.8, 120)])
+    lantern = octagon([(9.8, 118), (9.8, 139)])
+    yield (
+        "Dark",
+        difference(
+            lantern,
+            union(
+                [box_cutter(t, z, 2.7, 0.76, 8, 11) for t in ANGLES for z in range(122, 138, 3)],
+            ),
+        ),
+    )
+    yield "Copper", octagon([(10, 138), (12, 140), (12, 141), (10, 142)])
+    yield (
+        "Copper",
+        solid(
+            [(10, 141), (8.5, 145), (8.4, 151), (7.5, 155), (5, 159), (2, 162)],
+            sections=48,
+        ),
+    )
+    yield "Dark", rod([0, 0, 161], [0, 0, 194], 1.26)
+    yield "Gold", trimesh.creation.icosphere(3, 3).apply_translation([0, 0, 177])
+    yield "Dark", box(0, 0, 188, 2, 12, 2)
+    for y in [-6, 6]:
+        yield "Dark", box(0, y, 188, 2, 1.6, 4)
+
+
 def build():
-    solids = []
-    # Flat-face CENTRES. The octagon prism has its VERTICES at PHASE8 + k*45deg, so the
-    # face centres sit at 0, 45, 90 ... deg (phase 0). Openings must go on face centres,
-    # NOT at PHASE8 (that would land them on the corners).
-    face_angles = [i * (2 * np.pi / 8) for i in range(8)]
-    door_face = 0          # +X face holds the door (centred)
-    win_zc  = 31.0         # window vertical centre (slightly below wall mid)
-
-    RFACE = R_BODY * np.cos(np.pi / 8)          # across-flats radius (= 44.3)
-    r_sur_in, r_sur_out = RFACE - 4.0, RFACE + 1.7   # raised surround radial span
-    r_cut_in, r_cut_out = RFACE - 7.0, RFACE + 2.7   # recess radial span (cuts surround)
-
-    # plinth + octagonal drum + thin sandstone cornice lip at the dome springing
-    solids.append(octa_prism(R_BODY + 3.0, Z_PLINTH0, Z_PLINTH1))
-    solids.append(octa_prism(R_BODY, Z_BODY0, Z_BODY1))
-    # flared sandstone cornice: slants up-and-OUT from the wall, the supporting structure
-    # visible just below the copper roof.
-    solids.append(revolve([(R_BODY, Z_BODY1 - 3.0), (R_BODY + 4.5, Z_BODY1 + 0.5)],
-                          sections=8, phase=PHASE8))
-
-    # "welsche Haube" dome with an EVERTED, UPTURNED flared eave (a bell-mouth/trumpet
-    # flare): the bottom rim kicks OUT and UP (the rim "stands up" like a flared lip),
-    # widest of all, projecting past the cornice. Above the rim the surface sweeps back
-    # IN (concave bell mouth), then a modest convex body curves over a flat top to the neck.
-    dome_profile = [
-        (53.5, Z_DOME0 + 0.5),  # underside, tucked up under the flared rim
-        (57.5, Z_DOME0 + 4.0),  # RIM TIP: widest + higher than the underside => stands UP
-        (54.5, Z_DOME0 + 7.5),  # concave sweep back IN (the bell mouth of the flare)
-        (51.8, Z_DOME0 + 12.0),
-        (50.6, Z_DOME0 + 17.0), # body (only slightly narrower than... no: well inside rim)
-        (49.6, Z_DOME0 + 22.0),
-        (47.8, Z_DOME0 + 28.0),
-        (44.8, Z_DOME0 + 34.0),
-        (40.5, Z_DOME0 + 40.0),
-        (34.5, Z_DOME0 + 46.0), # curves over the flattened top
-        (26.5, Z_DOME0 + 51.0),
-        (18.5, Z_DOME0 + 55.0),
-        (R_LANT, Z_DOME1),      # neck into the lantern
-    ]
-    solids.append(revolve(dome_profile, sections=SECTIONS_ROUND))
-
-    # slender lantern: thin base molding, tall louvered drum, thin top cornice
-    solids.append(octa_prism(14.0, Z_LANT0, Z_LANT0 + 2.0))
-    solids.append(octa_prism(R_LANT, Z_LANT0 + 2.0, Z_LANT1 - 2.5))
-    solids.append(octa_prism(14.0, Z_LANT1 - 2.5, Z_LANT1))
-
-    # little onion cap (slight bulge, then necks to a point)
-    cap_profile = [
-        (R_LANT, Z_LCAP0),
-        (13.0, Z_LCAP0 + 3.0),
-        (11.0, Z_LCAP0 + 7.5),
-        (7.5, Z_LCAP0 + 12.0),
-        (4.0, Z_LCAP0 + 15.5),
-        (2.1, Z_LCAP1),
-    ]
-    solids.append(revolve(cap_profile, sections=SECTIONS_ROUND))
-
-    if INCLUDE_FINIAL:        # slender: thin rod, small gold ball, thin rod, light cross
-        solids.append(revolve([(1.7, Z_LCAP1), (1.7, 178.0)], sections=24))  # pole
-        solids.append(sphere(0, 0, 181.5, 3.2))                             # gold ball
-        solids.append(revolve([(1.5, 185.0), (0.8, 196.0)], sections=20))   # thin spike
-        vbar = trimesh.creation.box(extents=[1.9, 1.9, 11.0]); vbar.apply_translation((0, 0, 200.5))
-        hbar = trimesh.creation.box(extents=[1.9, 6.6, 1.9]);  hbar.apply_translation((0, 0, 202.5))
-        solids += [vbar, hbar]
-
-    # raised stone surrounds (additive); all 7 non-door faces carry identical tall windows.
-    if INCLUDE_WINDOWS:
-        for i, th in enumerate(face_angles):
-            if i == door_face and INCLUDE_DOOR:
-                continue
-            solids.append(outline_cutter(th, capsule_pts(6.0, 16.0), zc=win_zc,
-                                         r_inner=r_sur_in, r_outer=r_sur_out))
-    if INCLUDE_DOOR:
-        th = face_angles[door_face]
-        solids.append(outline_cutter(th, rect_pts(6.5, 15.5), zc=Z_BODY0 + 15.0,
-                                     r_inner=r_sur_in, r_outer=r_sur_out))
-        # small VERTICAL pill window above the door
-        solids.append(outline_cutter(th, capsule_pts(3.6, 5.6), zc=44.0,
-                                     r_inner=r_sur_in, r_outer=r_sur_out))
-
-    body = union(solids)
-
-    # ---- subtractive details (blind recesses) ----
-    cutters = []
-    if INCLUDE_WINDOWS:
-        for i, th in enumerate(face_angles):
-            if i == door_face and INCLUDE_DOOR:
-                continue
-            cutters.append(outline_cutter(th, capsule_pts(4.3, 14.0), zc=win_zc,
-                                          r_inner=r_cut_in, r_outer=r_cut_out))
-    if INCLUDE_DOOR:
-        th = face_angles[door_face]
-        cutters.append(outline_cutter(th, rect_pts(4.6, 13.5), zc=Z_BODY0 + 14.0,
-                                      r_inner=r_cut_in, r_outer=r_cut_out))
-        cutters.append(outline_cutter(th, capsule_pts(2.4, 4.2), zc=44.0,
-                                      r_inner=r_cut_in, r_outer=r_cut_out))
-    if INCLUDE_LOUVERS:
-        rl = R_LANT * np.cos(np.pi / 8)
-        for th in face_angles:               # horizontal slats on the lantern
-            for zc in (Z_LANT0 + 7.0, Z_LANT0 + 11.0, Z_LANT0 + 15.0):
-                cutters.append(box_cutter(th, zc=zc, half_w=3.0, half_h=1.0,
-                                          r_inner=rl - 3.0, r_outer=rl + 3.0))
-
-    if cutters:
-        body = difference(body, union(cutters))
-
-    # scale to target height, drop to z=0
-    body.apply_translation((0, 0, -body.bounds[0][2]))
-    scale = TARGET_HEIGHT_MM / body.extents[2]
-    body.apply_scale(scale)
-    return body
-
-
-def report(m):
-    ext = m.extents
-    print(f"watertight : {m.is_watertight}")
-    print(f"volume(mm3): {m.volume:,.0f}   (~{m.volume/1000:,.1f} cm3 of solid)")
-    print(f"bbox WxDxH : {ext[0]:.1f} x {ext[1]:.1f} x {ext[2]:.1f} mm")
-    print(f"triangles  : {len(m.faces):,}")
+    mesh = union([m for _, m in architecture()])
+    mesh.apply_translation([0, 0, -mesh.bounds[0, 2]])
+    return mesh.apply_scale(TARGET_HEIGHT_MM / mesh.extents[2])
 
 
 if __name__ == "__main__":
     mesh = build()
-    report(mesh)
+    check = trimesh.load(
+        trimesh.util.wrap_as_stream(mesh.export(file_type="stl")),
+        file_type="stl",
+    )
+    print(check, check.extents, check.is_volume, check.body_count)
+    assert check.is_volume and check.body_count == 1
     mesh.export("chapel.stl")
-    print("wrote chapel.stl")

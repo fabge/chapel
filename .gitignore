@@ -1,0 +1,4 @@
+node_modules/
+scene.json
+__pycache__/
+.venv/
