@@ -5,7 +5,27 @@ const [palette, images, parts] = data;
 const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(63, 1, 0.025, 450);
 camera.up.set(0, 0, 1);
-scene.background = new T.Color(0xc9dfea);
+const sky = new T.SphereGeometry(340, 48, 48);
+const shades = [];
+for (let i = 0; i < sky.attributes.position.count; i++) {
+  const height = Math.max(0, sky.attributes.position.getZ(i) / 340);
+  shades.push(
+    ...new T.Color(0xfaf0dc)
+      .lerp(new T.Color(0x5389c2), Math.sqrt(height))
+      .toArray(),
+  );
+}
+sky.setAttribute("color", new T.Float32BufferAttribute(shades, 3));
+scene.add(
+  new T.Mesh(
+    sky,
+    new T.MeshBasicMaterial({
+      side: T.BackSide,
+      vertexColors: true,
+      fog: false,
+    }),
+  ),
+);
 scene.fog = new T.FogExp2(0xc9dfea, 0.016);
 const renderer = new T.WebGLRenderer({ antialias: true });
 document.body.append(renderer.domElement);
@@ -59,11 +79,30 @@ for (const [name, hex] of Object.entries(palette)) {
   materials[name] = mat;
 }
 const groups = {};
-for (const [name, verts, faces, uv] of parts) {
+for (const [name, verts, faces, uv, instances] of parts) {
   const g = new T.BufferGeometry();
   g.setAttribute("position", new T.Float32BufferAttribute(verts.flat(), 3));
   if (uv) g.setAttribute("uv", new T.Float32BufferAttribute(uv.flat(), 2));
   g.setIndex(faces.flat());
+  if (instances) {
+    const geometry = g.toNonIndexed();
+    geometry.computeVertexNormals();
+    const leaves = new T.InstancedMesh(
+      geometry,
+      materials[name],
+      instances.length,
+    );
+    instances.forEach(([x, y, z, angle, size], i) => {
+      const matrix = new T.Matrix4().makeRotationZ(angle);
+      matrix.scale(new T.Vector3(size, size, size));
+      matrix.setPosition(x, y, z);
+      leaves.setMatrixAt(i, matrix);
+    });
+    leaves.castShadow = true;
+    leaves.receiveShadow = true;
+    scene.add(leaves);
+    continue;
+  }
   (groups[name] ??= []).push(g.toNonIndexed());
 }
 for (const [name, group] of Object.entries(groups)) {
@@ -73,8 +112,8 @@ for (const [name, group] of Object.entries(groups)) {
   mesh.receiveShadow = true;
   scene.add(mesh);
 }
-const sun = new T.DirectionalLight(0xffedd4, 2.4);
-sun.position.set(13, -9, 21);
+const sun = new T.DirectionalLight(0xffedd4, 2.9);
+sun.position.set(13, -6, 14);
 sun.castShadow = true;
 Object.assign(sun.shadow.camera, {
   left: -17,
@@ -84,6 +123,8 @@ Object.assign(sun.shadow.camera, {
   far: 60,
 });
 sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.autoUpdate = false;
+sun.shadow.needsUpdate = true;
 sun.shadow.normalBias = 0.018;
 const lamp = new T.PointLight(0xffe6c6, 9, 7);
 lamp.position.z = 2.7;
@@ -92,21 +133,28 @@ let yaw = 0,
   pitch = 0.32,
   autoLook = true;
 const pos = camera.position;
+function pathY(x) {
+  return (
+    -1.23 * T.MathUtils.smoothstep(x, 7, 10) -
+    1.37 * T.MathUtils.smoothstep(x, 15, 23)
+  );
+}
 function jump(x, angle) {
   ceilingView = angle > 1;
   onresize();
   autoLook = true;
-  pos.set(x, 0, 1.65);
+  pos.set(x, pathY(x), 1.65);
   yaw = 0;
   pitch = angle;
 }
-document.getElementById("outside").onclick = () => jump(22, 0.32);
+document.getElementById("outside").onclick = () => jump(23, 0.32);
+document.getElementById("court").onclick = () => jump(14.8, 0.18);
 document.getElementById("aisle").onclick = () => jump(2.75, 0.1);
 document.getElementById("ceiling").onclick = () => {
   jump(0, 1.54);
   autoLook = false;
 };
-jump(22, 0.32);
+jump(23, 0.32);
 const keys = new Set();
 onkeydown = (e) => keys.add(e.code);
 onkeyup = (e) => keys.delete(e.code);
@@ -132,8 +180,13 @@ function allowed(x, y) {
   const radius = Math.max(a, b, (a + b) / Math.SQRT2);
   if (radius > 4.7)
     return (
-      !(Math.abs(x - 9.1) < 1.12 && Math.abs(b - 2.3) < 0.45) &&
-      !(Math.abs(x - 11.5) < 0.8 && Math.abs(y - 2.4) < 0.8)
+      !(Math.abs(x - 12.4) < 1 && b > 2.25 && b < 11.15) &&
+      !(x > -8.3 && x < 12.4 && Math.abs(b - 10.5) < 0.85) &&
+      !(
+        Math.hypot(x - 8, b - 5.6) < 0.5 || Math.hypot(x + 6.7, b - 7.5) < 0.6
+      ) &&
+      !(Math.abs(x - 9.1) < 1.12 && Math.abs(b - 2.1) < 0.45) &&
+      !(Math.abs(x - 10.8) < 0.8 && b < 0.8)
     );
   if (radius > 3.7) return x > 0 && b < 0.66;
   if (x < -2.7 && b < 1.7) return false;
@@ -150,10 +203,12 @@ renderer.setAnimationLoop((time) => {
     Number(keys.has("KeyD") || keys.has("ArrowRight")) -
     Number(keys.has("KeyA") || keys.has("ArrowLeft"));
   const speed = dt * (pos.x > 6 ? 2.45 : 1.35);
+  if (autoLook) yaw = Math.atan2(-pos.y, Math.max(1, pos.x));
   const c = Math.cos(yaw),
     s = Math.sin(yaw);
-  const x = pos.x + speed * (-f * c + r * s),
-    y = pos.y + speed * (f * s + r * c);
+  if (r) autoLook = false;
+  const x = pos.x + speed * (-f * c + r * s);
+  const y = autoLook && f ? pathY(x) : pos.y + speed * (f * s + r * c);
   if (allowed(x, pos.y)) pos.x = x;
   if (allowed(pos.x, y)) pos.y = y;
   pos.z =
@@ -169,7 +224,7 @@ renderer.setAnimationLoop((time) => {
         0,
         1,
       );
-  if (autoLook) pitch = 0.18 + 0.14 * T.MathUtils.clamp((pos.x - 7) / 15, 0, 1);
+  if (autoLook) pitch = 0.13 + 0.19 * T.MathUtils.smoothstep(pos.x, 12, 22);
   camera.lookAt(pos.x - c, pos.y + s, pos.z + Math.tan(pitch));
   renderer.render(scene, camera);
 });

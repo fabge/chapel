@@ -2,7 +2,6 @@
 
 import base64
 import json
-import random
 from pathlib import Path
 
 import bpy
@@ -11,6 +10,7 @@ import trimesh
 from mathutils import Vector
 
 from build_chapel import ANGLES, P, architecture, box, face_frame, octagon, rod, solid
+from grounds import courtyard, vegetation
 from surfaces import SCALES, bake, project
 
 colors = {
@@ -35,6 +35,17 @@ colors = {
     "Glass": "ffffff",
 }
 textures = {"Stone": 35, "Glass": 31}
+colors.update(
+    Bark="544235",
+    Field="82924a",
+    Meadow="b1a268",
+    Shade="233c12",
+    Blossom="e9b5b1",
+    Leaf="4f7524",
+    Lime="83a13d",
+    Corpus="ffffff",
+)
+textures["Corpus"] = 37
 parts = []
 bake()
 for surface in SCALES:
@@ -51,7 +62,7 @@ crops = {
 def add(name, m, uv=None):
     if name in SCALES:
         uv = project(m, SCALES[name])
-    parts.append((name, m, uv))
+    parts.append((name, m, uv, None))
 
 
 def panel(i, t, d, u, z, w, h):
@@ -79,7 +90,9 @@ for name, m in architecture(True):
         add("Plaster", m.submesh([inside], append=True))
         m = m.submesh([~inside], append=True)
     if name in ("Stone", "Glass"):
-        r = np.arctan2(m.vertices[:, 1], m.vertices[:, 0])
+        m.unmerge_vertices()
+        centers = m.triangles_center
+        r = np.repeat(np.arctan2(centers[:, 1], centers[:, 0]), 3)
         t = np.round(r / (2 * P)) * 2 * P
         u = -np.sin(t) * m.vertices[:, 0] + np.cos(t) * m.vertices[:, 1]
         z = m.vertices[:, 2]
@@ -176,30 +189,9 @@ for s in [-1, 1]:
         add("Wood", box(x + 2, s * 18, 9, 0.6, 22, 6))
         for y in [7, 29]:
             add("Wood", box(x, s * y, 5.6, 5, 0.65, 7))
-add("Grass", box(0, 0, -2, 5000, 5000, 2))
-add("Path", box(174, 0, 0, 258, 26, 0.36))
-add("Sandstone", box(49, 0, 0.52, 8, 22, 1))
-add("Sandstone", box(45, 0, 1, 5, 21, 2))
-add("Sandstone", box(115, 24, 2, 12, 12, 4))
-add("Sandstone", box(115, 24, 8, 8, 8, 9))
-add("Sandstone", box(115, 24, 13, 10, 10, 1.5))
-add("Sandstone", box(115, 24, 26, 2, 2, 26))
-add("Sandstone", box(115, 24, 33, 2, 16, 2))
-rng = random.Random(23)
-for x, y in [(60, -75), (65, 72), (-70, 62), (-80, -75), (135, 75), (145, -85)]:
-    add("Wood", rod([x, y, 0], [x, y, 65], 2.7))
-    for _ in range(13):
-        b = [x + rng.uniform(-18, 18), y + rng.uniform(-18, 18), rng.uniform(52, 86)]
-        add("Wood", rod([x, y, 32], b, 1))
-        add(
-            rng.choice(["Leaf", "Lime"]),
-            trimesh.creation.icosphere(1, rng.uniform(14, 24)).apply_translation(b),
-        )
-for s in [-1, 1]:
-    add("Wood", box(91, s * 23, 5, 19, 5, 1))
-    add("Wood", box(91, s * 25, 8, 19, 0.7, 5))
-    for x in [84, 98]:
-        add("Iron", box(x, s * 23, 2.5, 1, 4, 5))
+courtyard(add)
+for name, geometry, instances in vegetation():
+    parts.append((name, geometry, None, instances))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -239,7 +231,7 @@ for name, color in colors.items():
         shader.inputs["Metallic"].default_value = 0.55
     materials[name] = mat
 data = []
-for name, m, uv in parts:
+for name, m, uv, instances in parts:
     verts = (m.vertices / 10).round(5).tolist()
     faces = m.faces.tolist()
     mesh = bpy.data.meshes.new(name)
@@ -249,17 +241,30 @@ for name, m, uv in parts:
         layer = mesh.uv_layers.new()
         for loop in mesh.loops:
             layer.data[loop.index].uv = uv[loop.vertex_index]
-    obj = bpy.data.objects.new(name, mesh)
-    scene.collection.objects.link(obj)
+    for x, y, z, angle, size in instances or [(0, 0, 0, 0, 1)]:
+        obj = bpy.data.objects.new(name, mesh)
+        obj.location = (x, y, z)
+        obj.rotation_euler.z = angle
+        obj.scale = (size,) * 3
+        scene.collection.objects.link(obj)
     mesh.materials.append(materials[name])
-    data.append([name, verts, faces, uv])
+    data.append([name, verts, faces, uv, instances])
 Path("scene.json").write_text(json.dumps([colors, images, data], separators=(",", ":")))
 scene.world = bpy.data.worlds.new("Daylight")
-scene.world.color = (0.55, 0.72, 1)
-bpy.ops.object.light_add(type="SUN", location=(10, -6, 16))
+scene.world.use_nodes = True
+nodes = scene.world.node_tree.nodes
+sky = nodes.new("ShaderNodeTexSky")
+sky.sky_type = "NISHITA"
+sky.sun_elevation = np.deg2rad(40)
+sky.sun_rotation = np.deg2rad(32)
+sky.sun_disc = False
+background = nodes.get("Background")
+background.inputs["Strength"].default_value = 0.18
+scene.world.node_tree.links.new(sky.outputs[0], background.inputs[0])
+bpy.ops.object.light_add(type="SUN", location=(10, -5, 10))
 sun = bpy.context.object
 sun.rotation_euler = (-sun.location).to_track_quat("-Z", "Y").to_euler()
-sun.data.energy = 4
+sun.data.energy = 5
 sun.data.angle = 0.12
 bpy.ops.object.light_add(type="POINT", location=(0, 0, 2.85))
 lamp = bpy.context.object.data
@@ -277,8 +282,10 @@ cam = scene.camera = bpy.context.object
 cam.data.lens = 22
 cam.data.clip_start = 0.025
 for frame, pos, target in [
-    (1, (22, -3, 1.65), (0, 0, 8.4)),
-    (150, (10, 0, 1.65), (0, 0, 2.4)),
+    (1, (23, -2.6, 1.65), (0, 0, 8.15)),
+    (114, (14.8, -1.25, 1.65), (0, 0, 4.35)),
+    (150, (10, -1.2, 1.65), (0, 0, 2.4)),
+    (198, (7, 0, 1.65), (0, 0, 2.1)),
     (240, (4.5, 0, 1.85), (-3, 0, 2.1)),
     (265, (2.75, 0, 1.85), (-3.9, 0, 2.98)),
     (320, (0, 0, 1.85), (-3.9, 0, 2.8)),
@@ -303,7 +310,7 @@ for screen in bpy.data.screens:
 scene.frame_set(1)
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(Path("chapel.blend").resolve()), compress=True)
-for f, file in [(1, "approach"), (265, "interior"), (320, "fixture")]:
+for f, file in [(1, "approach"), (114, "forecourt"), (265, "interior"), (320, "fixture")]:
     scene.frame_set(f)
     if file == "fixture":
         cam.animation_data_clear()

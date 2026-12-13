@@ -7,6 +7,8 @@ from PIL import Image
 from scipy.ndimage import gaussian_filter
 
 SCALES = {
+    "Hedge": 16,
+    "Road": 20,
     "Wood": 13,
     "Copper": 28,
     "Marble": 10,
@@ -51,6 +53,8 @@ def bake():
     save("Trim", [175, 151, 117], 0.08 * cloud + 0.09 * flecks + 0.11 * grit)
     save("Plaster", [241, 228, 203], 0.02 * cloud + 0.025 * flecks + 0.02 * grit)
     save("Grass", [88, 116, 53], 0.075 * cloud + 0.11 * flecks + 0.22 * grit)
+    save("Hedge", [56, 80, 28], 0.16 * cloud + 0.31 * flecks + 0.19 * grit)
+    save("Road", [87, 83, 81], 0.025 * cloud + 0.045 * flecks + 0.12 * grit)
     row = (y * 12).astype(int)
     col = (x * 6 + 0.5 * (row % 2)) % 6
     mortar = (col % 1 < 0.035) | (y * 12 % 1 < 0.07)

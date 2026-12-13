@@ -1,0 +1,149 @@
+"""Forecourt, wayside cross and summer chestnuts in decimetres."""
+
+import numpy as np
+import shapely
+import trimesh
+
+from build_chapel import box, rod, solid
+
+
+def relief():
+    # Coordinates on photograph 37 at 490 px high.
+    outline = np.array(
+        [
+            (118, 146),
+            (124, 148),
+            (139, 164),
+            (150, 170),
+            (153, 168),
+            (160, 169),
+            (164, 174),
+            (162, 178),
+            (170, 174),
+            (190, 146),
+            (196, 145),
+            (193, 154),
+            (173, 182),
+            (166, 189),
+            (166, 204),
+            (174, 219),
+            (167, 226),
+            (165, 245),
+            (161, 252),
+            (161, 277),
+            (154, 279),
+            (151, 253),
+            (148, 241),
+            (147, 229),
+            (140, 232),
+            (142, 219),
+            (149, 205),
+            (147, 188),
+            (140, 178),
+            (121, 155),
+        ],
+    )
+    polygon = shapely.Polygon(outline)
+    triangles = shapely.constrained_delaunay_triangles(polygon)
+    base = np.array([list(t.exterior.coords)[:3] for t in triangles.geoms]).reshape(-1, 2)
+    uv = np.c_[base[:, 0] / 326, 1 - base[:, 1] / 490]
+    verts = np.c_[np.full(len(base), 109.41), (base[:, 0] - 158) * 0.143, (344 - base[:, 1]) * 0.143]
+    mesh = trimesh.Trimesh(verts, np.arange(len(base)).reshape(-1, 3), process=False)
+    mesh.fix_normals()
+    if mesh.face_normals[0, 0] < 0:
+        mesh.invert()
+    return mesh, uv
+
+
+def courtyard(add):
+    add("Grass", box(0, 0, -2, 5000, 5000, 2))
+    add("Path", box(89, 0, 0, 88, 49, 0.36))
+    for i, t in enumerate(np.linspace(0, 2 * np.pi, 24, endpoint=False)):
+        hill = trimesh.creation.icosphere(3, 1)
+        hill.apply_scale([340, 300, 51 + 19 * np.sin(7 * t)])
+        hill.apply_translation([710 * np.cos(t), 710 * np.sin(t), -28])
+        add("Field" if i % 3 else "Meadow", hill)
+    add("Road", box(152, 0, 0, 38, 1000, 0.25))
+    add("Sandstone", box(49, 0, 0.52, 8, 22, 1))
+    add("Sandstone", box(45, 0, 1, 5, 21, 2))
+    for z, w, h in [(1, 12, 1.6), (5.4, 8.8, 0.85), (6.1, 9.6, 0.6)]:
+        add("Sandstone", box(108, 0, z, w, w, h))
+    plinth = solid([(8.3, 1.7), (6.1, 5.1)], 4)
+    plinth.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 4, [0, 0, 1]))
+    add("Sandstone", plinth.apply_translation([108, 0, 0]))
+    add("Sandstone", box(108, 0, 20.5, 2.7, 2.7, 29))
+    add("Sandstone", box(108, 0, 28.5, 2.76, 16, 2.6))
+    add("Corpus", *relief())
+    for s in [-1, 1]:
+        for y in range(4):
+            add("Wood", box(90, s * (19 + y), 4.6, 19, 0.83, 0.4))
+        for z in [6.8, 8, 9.2]:
+            add("Wood", box(90, s * 22.6, z, 19, 0.43, 0.98))
+        for x in [83, 97]:
+            for y in [19, 22]:
+                add("Iron", rod([x, s * y, 0], [x, s * 20.5, 4.6], 0.24))
+            add("Iron", rod([x, s * 20.5, 4.6], [x, s * 23, 9.8], 0.21))
+            for z in [3.4, 6]:
+                ring = trimesh.creation.torus(1.38, 0.13, major_sections=20, minor_sections=6)
+                ring.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+                add("Iron", ring.apply_translation([x, s * 20.5, z]))
+        add("Hedge", box(124, s * 67, 5.3, 16, 85, 10.6))
+        add("Hedge", box(20, s * 105, 5.3, 201, 12, 10.6))
+
+
+def vegetation():
+    rng = np.random.default_rng(26)
+    up = np.array([0.0, 0.0, 1.0])
+    clusters = []
+    hedge = []
+    branches = []
+    for x, y in [(80, -56), (80, 56), (-69, -74), (-65, 75)]:
+        root = np.array([x, y, 0.0])
+        for j in range(12):
+            angle = j * np.pi / 6
+            n = np.array([np.cos(angle), np.sin(angle), 0])
+            branches.append(rod(root + 5 * n, root + 7 * up, 1.15))
+        trunk = root + 26 * up
+        branches.append(
+            solid([(3.7, 0), (2.65, 4), (2.25, 22), (1.85, 31), (1, 39)], 16).apply_translation(root),
+        )
+        for j in range(14):
+            angle = j * 2.4
+            n = np.array([np.cos(angle), np.sin(angle), 0])
+            fork = trunk + n * rng.uniform(6, 16) + up * rng.uniform(12, 26)
+            branches.append(rod(trunk + up * rng.uniform(-3, 6), fork, rng.uniform(0.8, 1.45)))
+            for _ in range(5):
+                tip = fork + np.multiply(rng.normal(size=3), [6, 6, 6]) + n * 6 + up * 10
+                branches.append(rod(fork, tip, 0.51))
+                for _ in range(5):
+                    end = tip + rng.normal(0, 4, 3) + up * 3
+                    branches.append(rod(tip, end, 0.18))
+                    clusters.append([*(end / 10), rng.uniform(0, 6.28), rng.uniform(0.72, 1.32)])
+    yield "Bark", trimesh.util.concatenate(branches), None
+    for s in [-1, 1]:
+        for y in np.arange(26, 109, 3):
+            for x in [116, 124, 132]:
+                for z in [2, 6, 10]:
+                    hedge.append([x / 10, s * y / 10, z / 10, rng.uniform(0, 6.28), 0.6])
+        for x in range(-80, 120, 4):
+            for z in [2, 6, 10]:
+                hedge.append([x / 10, s * 9.9, z / 10, rng.uniform(0, 6.28), 0.6])
+    for name in ["Leaf", "Lime", "Shade", "Blossom"]:
+        verts = []
+        faces = []
+        for _ in range(17 if name != "Blossom" else 3):
+            axis = rng.normal(size=3)
+            axis /= np.linalg.norm(axis)
+            start = axis * rng.uniform(0.3, 4)
+            for k in range(5):
+                t = k * 1.257
+                d = np.array([np.cos(t), np.sin(t), rng.uniform(-0.95, 0.36)])
+                w = np.cross(up, d) * 0.38
+                mid = start + d * 0.85
+                i = len(verts)
+                verts.extend([start, mid + w, mid + up * 0.16, mid - w, start + 1.62 * d])
+                faces.extend(
+                    [[i, i + 2, i + 1], [i, i + 3, i + 2], [i + 1, i + 2, i + 4], [i + 2, i + 3, i + 4]],
+                )
+        positions = clusters[::4] if name == "Blossom" else [*clusters, *hedge]
+        yield name, trimesh.Trimesh(verts, faces, process=False), positions
