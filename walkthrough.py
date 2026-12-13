@@ -10,7 +10,7 @@ import trimesh
 from mathutils import Vector
 
 from build_chapel import ANGLES, P, architecture, box, face_frame, octagon, rod, solid
-from grounds import courtyard, vegetation
+from grounds import HEDGES, TREES, courtyard, vegetation
 from surfaces import SCALES, bake, project
 
 colors = {
@@ -82,22 +82,20 @@ def panel(i, t, d, u, z, w, h):
 
 for name, m in architecture(True):
     if name == "Stone":
-        # Separate the plastered inside faces from the rubble masonry.
-        inside = np.linalg.norm(m.triangles_center[:, :2], axis=1) < 42.5
-        inside &= (m.face_normals[:, :2] * m.triangles_center[:, :2]).sum(
-            axis=1,
-        ) < -38.9
-        add("Plaster", m.submesh([inside], append=True))
-        m = m.submesh([~inside], append=True)
-    if name in ("Stone", "Glass"):
+        # Only the outer octagon has exposed stone. Recesses need UVs across the wall depth.
+        outward = (m.face_normals[:, :2] * m.triangles_center[:, :2]).sum(axis=1)
+        exterior = np.isclose(outward, 45)
+        add("Plaster", m.submesh([~exterior], append=True))
+        m = m.submesh([exterior], append=True)
         m.unmerge_vertices()
-        centers = m.triangles_center
-        r = np.repeat(np.arctan2(centers[:, 1], centers[:, 0]), 3)
-        t = np.round(r / (2 * P)) * 2 * P
-        u = -np.sin(t) * m.vertices[:, 0] + np.cos(t) * m.vertices[:, 1]
+        nx, ny = m.vertex_normals[:, :2].T
+        x, y, z = m.vertices.T
+        add(name, m, np.c_[(nx * y - ny * x) / 14, z / 17])
+    elif name == "Glass":
+        t = np.arctan2(m.centroid[1], m.centroid[0])
+        u = m.vertices @ face_frame(t)[1]
         z = m.vertices[:, 2]
-        uv = np.c_[u / 14, z / 17] if name == "Stone" else np.c_[0.495 + 0.47 * u / np.ptp(u), 0.018 + 0.92 * (z - z.min()) / np.ptp(z)]
-        add(name, m, uv)
+        add(name, m, np.c_[0.495 + 0.47 * u / np.ptp(u), 0.018 + 0.92 * (z - z.min()) / np.ptp(z)])
     else:
         add(name, m)
 
@@ -249,7 +247,7 @@ for name, m, uv, instances in parts:
         scene.collection.objects.link(obj)
     mesh.materials.append(materials[name])
     data.append([name, verts, faces, uv, instances])
-Path("scene.json").write_text(json.dumps([colors, images, data], separators=(",", ":")))
+Path("scene.json").write_text(json.dumps([colors, images, data, TREES, HEDGES], separators=(",", ":")))
 scene.world = bpy.data.worlds.new("Daylight")
 scene.world.use_nodes = True
 nodes = scene.world.node_tree.nodes
@@ -310,12 +308,16 @@ for screen in bpy.data.screens:
 scene.frame_set(1)
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(Path("chapel.blend").resolve()), compress=True)
-for f, file in [(1, "approach"), (114, "forecourt"), (265, "interior"), (320, "fixture")]:
+for f, file in [(1, "approach"), (114, "forecourt"), (265, "interior"), (320, "fixture"), (320, "grounds")]:
     scene.frame_set(f)
     if file == "fixture":
         cam.animation_data_clear()
         cam.location = (0.22, -0.12, 1.8)
         cam.rotation_euler = (Vector((0, 0, 4)) - cam.location).to_track_quat("-Z", "Y").to_euler()
         cam.data.lens = 15
+    if file == "grounds":
+        cam.location = (-19, -25, 30)
+        cam.rotation_euler = (Vector((1, 0, 5)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+        cam.data.lens = 29
     scene.render.filepath = str(Path(file + ".png").resolve())
     bpy.ops.render.render(write_still=True)

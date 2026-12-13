@@ -160,14 +160,15 @@ def architecture(walk=False):
         if i == 4:
             continue
         w, h, z = (3.8, 5.6, 42) if i == 0 else (4.6, 14.4, 30)
-        frame = outline_cutter(t, capsule_pts(w + 1.9, h + 1.9), z, 44.6, 45.85)
+        frame = outline_cutter(t, capsule_pts(w + 1.9, h + 1.9), z, 45 if walk else 44.6, 45.85)
         hole = outline_cutter(t, capsule_pts(w, h), z, 38 if walk else 40, 47)
         yield "Trim", difference(frame, hole)
         cuts.append(hole)
         n, u, up = face_frame(t)
         d = 41 if walk else 40
         if walk:
-            yield "Glass", outline_cutter(t, capsule_pts(w, h), z, d - 0.1, d)
+            glass = outline_cutter(t, capsule_pts(w, h), z, d - 0.1, d)
+            yield "Glass", glass.submesh([abs(glass.face_normals @ n) > 0.99], append=True)
         for offset in [0] if not walk else [-w * 0.72, 0, w * 0.72]:
             yield (
                 "Iron",
@@ -186,7 +187,7 @@ def architecture(walk=False):
                     0.13 if walk else 0.56,
                 ),
             )
-    portal = box(45, 0, 14, 3, 22, 28)
+    portal = box(45.75, 0, 14, 1.5, 22, 28) if walk else box(45, 0, 14, 3, 22, 28)
     door = box(43, 0, 12.5, 12 if walk else 7, 17, 27)
     yield "Sandstone", difference(portal, door)
     yield "Sandstone", box(46, 0, 28, 2.5, 23, 1.3)

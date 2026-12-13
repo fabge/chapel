@@ -1,7 +1,7 @@
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import data from "./scene.json";
-const [palette, images, parts] = data;
+const [palette, images, parts, trees, hedges] = data;
 const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(63, 1, 0.025, 450);
 camera.up.set(0, 0, 1);
@@ -180,11 +180,12 @@ function allowed(x, y) {
   const radius = Math.max(a, b, (a + b) / Math.SQRT2);
   if (radius > 4.7)
     return (
-      !(Math.abs(x - 12.4) < 1 && b > 2.25 && b < 11.15) &&
-      !(x > -8.3 && x < 12.4 && Math.abs(b - 10.5) < 0.85) &&
-      !(
-        Math.hypot(x - 8, b - 5.6) < 0.5 || Math.hypot(x + 6.7, b - 7.5) < 0.6
+      !hedges.some(
+        ([cx, cy, w, h]) =>
+          Math.abs(x - cx / 10) < w / 20 + 0.2 &&
+          Math.abs(y - cy / 10) < h / 20 + 0.2,
       ) &&
+      !trees.some(([cx, cy]) => Math.hypot(x - cx / 10, y - cy / 10) < 0.5) &&
       !(Math.abs(x - 9.1) < 1.12 && Math.abs(b - 2.1) < 0.45) &&
       !(Math.abs(x - 10.8) < 0.8 && b < 0.8)
     );

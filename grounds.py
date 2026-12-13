@@ -6,6 +6,11 @@ import trimesh
 
 from build_chapel import box, rod, solid
 
+TREES = [(106, -46), (106, 46)]
+HEDGES = [(-80, 0, 12, 222)]
+for side in [-1, 1]:
+    HEDGES.extend([(124, side * 67, 16, 85), (21, side * 105, 190, 12)])
+
 
 def relief():
     # Coordinates on photograph 37 at 490 px high.
@@ -87,8 +92,8 @@ def courtyard(add):
                 ring = trimesh.creation.torus(1.38, 0.13, major_sections=20, minor_sections=6)
                 ring.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
                 add("Iron", ring.apply_translation([x, s * 20.5, z]))
-        add("Hedge", box(124, s * 67, 5.3, 16, 85, 10.6))
-        add("Hedge", box(20, s * 105, 5.3, 201, 12, 10.6))
+    for x, y, width, length in HEDGES:
+        add("Hedge", box(x, y, 5.3, width, length, 10.6))
 
 
 def vegetation():
@@ -97,7 +102,7 @@ def vegetation():
     clusters = []
     hedge = []
     branches = []
-    for x, y in [(80, -56), (80, 56), (-69, -74), (-65, 75)]:
+    for x, y in TREES:
         root = np.array([x, y, 0.0])
         for j in range(12):
             angle = j * np.pi / 6
@@ -120,14 +125,12 @@ def vegetation():
                     branches.append(rod(tip, end, 0.18))
                     clusters.append([*(end / 10), rng.uniform(0, 6.28), rng.uniform(0.72, 1.32)])
     yield "Bark", trimesh.util.concatenate(branches), None
-    for s in [-1, 1]:
-        for y in np.arange(26, 109, 3):
-            for x in [116, 124, 132]:
+    for x, y, width, length in HEDGES:
+        for i in np.linspace(-width / 2, width / 2, int(width / 4) + 1):
+            for j in np.linspace(-length / 2, length / 2, int(length / 4) + 1):
                 for z in [2, 6, 10]:
-                    hedge.append([x / 10, s * y / 10, z / 10, rng.uniform(0, 6.28), 0.6])
-        for x in range(-80, 120, 4):
-            for z in [2, 6, 10]:
-                hedge.append([x / 10, s * 9.9, z / 10, rng.uniform(0, 6.28), 0.6])
+                    if z == 10 or abs(i) == width / 2 or abs(j) == length / 2:
+                        hedge.append([(x + i) / 10, (y + j) / 10, z / 10, rng.uniform(0, 6.28), 0.56])
     for name in ["Leaf", "Lime", "Shade", "Blossom"]:
         verts = []
         faces = []
