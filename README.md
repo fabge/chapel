@@ -10,7 +10,7 @@ In Blender 4.5, press Space to play the camera path at 24 fps. Use rendered shad
 
 ## Publishing
 
-`make publish` publishes the local Walk.html as index.html on the dedicated GitHub Pages branch alongside its CNAME. The [public walkthrough](https://gerchsheim.fabiangeiger.com/) has walking controls. Review is available when you open Walk.html locally. Commits on main do not deploy.
+`make publish` publishes the local Walk.html as index.html on the dedicated GitHub Pages branch alongside its CNAME, favicon and Safari home screen icon. Run `python icons.py` to regenerate the icons from chapel.blend. The [public walkthrough](https://gerchsheim.fabiangeiger.com/) has walking controls. Review is available when you open Walk.html locally. Commits on main do not deploy.
 
 ## Review
 
