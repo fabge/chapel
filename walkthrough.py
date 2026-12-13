@@ -93,10 +93,7 @@ for name, m in architecture(True):
         x, y, z = m.vertices.T
         add(name, m, np.c_[(nx * y - ny * x) / 14, z / 17])
     elif name == "Glass":
-        t = np.arctan2(m.centroid[1], m.centroid[0])
-        u = m.vertices @ face_frame(t)[1]
-        z = m.vertices[:, 2]
-        add(name, m, np.c_[0.495 + 0.47 * u / np.ptp(u), 0.018 + 0.92 * (z - z.min()) / np.ptp(z)])
+        add(name, m, m.visual.uv)
     else:
         add(name, m)
 

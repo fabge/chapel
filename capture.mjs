@@ -7,11 +7,63 @@ const browser = await chromium.launch({
   args: ["--enable-unsafe-swiftshader"],
 });
 try {
-  const page = await browser.newPage();
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 1280, height: 720 },
+  });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(pathToFileURL("Walk.html").href);
   await page.waitForFunction(() => window.loaded);
+  const input = await page.context().newCDPSession(page);
+  const forward = page.getByRole("button", { name: "Forward" });
+  const { x, y, width, height } = await forward.boundingBox();
+  const touchPoints = [{ x: x + width / 2, y: y + height / 2 }];
+  const frame = () =>
+    page.screenshot({ clip: { x: 400, y: 140, width: 480, height: 360 } });
+  for (const type of ["touchEnd", "touchCancel"]) {
+    const before = await frame();
+    await input.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints,
+    });
+    await page.waitForTimeout(1400);
+    assert.equal(await page.evaluate(() => getSelection().toString()), "");
+    await input.send("Input.dispatchTouchEvent", { type, touchPoints: [] });
+    await page.waitForTimeout(200);
+    const stopped = await frame();
+    assert.ok(
+      !stopped.equals(before),
+      "Holding Forward should move the camera",
+    );
+    await page.waitForTimeout(250);
+    assert.ok(stopped.equals(await frame()), type + " should stop movement");
+  }
+  await page.click("#aisle");
+  const initial = await frame();
+  await input.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: 640, y: 360 }],
+  });
+  await input.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ x: 740, y: 420 }],
+  });
+  await input.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  const panned = await frame();
+  assert.ok(!panned.equals(initial), "A swipe should pan");
+  await page.click("#aisle");
+  await page.mouse.move(640, 360);
+  await page.mouse.down();
+  await page.mouse.move(540, 300);
+  await page.mouse.up();
+  assert.ok(
+    panned.equals(await frame()),
+    "Touch and mouse drags should pan in opposite directions",
+  );
   await page.click("#aisle");
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await page.keyboard.press("r");

@@ -179,7 +179,7 @@ document.getElementById("ceiling").onclick = () => {
 };
 const keys = new Set();
 onkeydown = (e) => {
-  if (e.code === "KeyR" && !e.repeat) review.click();
+  if (review && e.code === "KeyR" && !e.repeat) review.click();
   if (e.code === "Escape") resume();
   if (fixed && e.code === "KeyB") original.hidden = false;
   keys.add(e.code);
@@ -202,7 +202,8 @@ document.body.append(pin);
 pin.style.cssText =
   "position:fixed;transform:translate(-50%,-50%);border:2px solid white;box-shadow:0 0 0 2px #c34a21;border-radius:50%;width:18px;height:18px;pointer-events:none";
 pin.hidden = true;
-const review = document.querySelector("#review"),
+const review =
+    location.protocol === "file:" ? document.querySelector("#review") : null,
   notice = document.querySelector("output");
 let selecting = false;
 jump(23, 0.32);
@@ -226,19 +227,28 @@ function resume() {
   keys.clear();
   onresize();
 }
-review.onclick = () => {
-  if (fixed) return resume();
-  if (selecting) return finish();
-  selecting = true;
-  keys.clear();
-  canvas.style.cursor = "crosshair";
-  notice.hidden = false;
-  notice.textContent =
-    "Click a detail to save a note · Drop a saved JSON here to revisit · Esc to cancel";
-};
+if (review) {
+  review.hidden = false;
+  review.onclick = () => {
+    if (fixed) return resume();
+    if (selecting) return finish();
+    selecting = true;
+    keys.clear();
+    canvas.style.cursor = "crosshair";
+    notice.hidden = false;
+    notice.textContent =
+      "Click a detail to save a note · Drop a saved JSON here to revisit · Esc to cancel";
+  };
+}
+let drag;
 canvas.onpointerdown = (e) => {
   if (fixed) return;
-  if (!selecting) return canvas.setPointerCapture(e.pointerId);
+  if (!selecting) {
+    if (drag) return;
+    drag = e;
+    canvas.setPointerCapture(e.pointerId);
+    return;
+  }
   const pixel = [e.clientX / innerWidth, e.clientY / innerHeight];
   const ray = new T.Raycaster();
   ray.setFromCamera(new T.Vector2(pixel[0] * 2 - 1, 1 - pixel[1] * 2), camera);
@@ -278,45 +288,59 @@ window.showCamera = ({ position, rotation, focal, size: [width, height] }) => {
   renderer.setSize(width * scale, height * scale);
   renderer.render(scene, camera);
 };
-ondragover = (e) => e.preventDefault();
-ondrop = async (e) => {
-  e.preventDefault();
-  const file = e.dataTransfer.files[0];
-  if (!file?.name.endsWith(".json")) return;
-  const entry = JSON.parse(await file.text());
-  finish();
-  window.showCamera(entry);
-  if (entry.screenshot.startsWith("data:image/jpeg;base64,")) {
-    original.src = entry.screenshot;
-    original.width = canvas.clientWidth;
-    original.height = canvas.clientHeight;
-  }
-  pin.hidden = false;
-  pin.style.left = canvas.clientWidth * entry.pixel[0] + "px";
-  pin.style.top = canvas.clientHeight * entry.pixel[1] + "px";
-  notice.hidden = false;
-  notice.textContent =
-    entry.material +
-    " · " +
-    entry.note +
-    " · Hold B for saved image · Esc to resume";
-};
+if (review) {
+  ondragover = (e) => e.preventDefault();
+  ondrop = async (e) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files[0];
+    if (!file?.name.endsWith(".json")) return;
+    const entry = JSON.parse(await file.text());
+    finish();
+    window.showCamera(entry);
+    if (entry.screenshot.startsWith("data:image/jpeg;base64,")) {
+      original.src = entry.screenshot;
+      original.width = canvas.clientWidth;
+      original.height = canvas.clientHeight;
+    }
+    pin.hidden = false;
+    pin.style.left = canvas.clientWidth * entry.pixel[0] + "px";
+    pin.style.top = canvas.clientHeight * entry.pixel[1] + "px";
+    notice.hidden = false;
+    notice.textContent =
+      entry.material +
+      " · " +
+      entry.note +
+      " · Hold B for saved image · Esc to resume";
+  };
+}
 T.DefaultLoadingManager.onLoad = () => {
   window.loaded = true;
 };
 
+canvas.onlostpointercapture = (e) => {
+  if (drag?.pointerId === e.pointerId) drag = null;
+};
 canvas.onpointermove = (e) => {
-  if (!canvas.hasPointerCapture(e.pointerId)) return;
+  if (drag?.pointerId !== e.pointerId) return;
   autoLook = false;
-  yaw += e.movementX * 0.004;
-  pitch = T.MathUtils.clamp(pitch - e.movementY * 0.004, -1.54, 1.54);
+  const touch = e.pointerType === "touch";
+  const dx = touch ? drag.clientX - e.clientX : e.movementX;
+  const dy = touch ? drag.clientY - e.clientY : e.movementY;
+  drag = e;
+  yaw += dx * 0.004;
+  pitch = T.MathUtils.clamp(pitch - dy * 0.004, -1.54, 1.54);
 };
 for (const b of document.querySelectorAll("[data-key]")) {
+  b.oncontextmenu = (e) => e.preventDefault();
   b.onpointerdown = (e) => {
+    e.preventDefault();
     b.setPointerCapture(e.pointerId);
     keys.add(b.dataset.key);
   };
-  b.onlostpointercapture = () => keys.delete(b.dataset.key);
+  b.onpointerup =
+    b.onpointercancel =
+    b.onlostpointercapture =
+      () => keys.delete(b.dataset.key);
 }
 function allowed(x, y) {
   const a = Math.abs(x),

@@ -151,6 +151,37 @@ def dome():
             yield rod(a, b, 0.48)
 
 
+def glazing(t, w, h, z, segments):
+    # Photo 31 at 545 x 820. Each rail anchors the center and both outer lead strips.
+    rails = [(266, 680, 125, 1.8), (265, 524, 119, 1.6), (264, 383, 113, 1.3), (263, 256, 108, 1), (262, 138, 104, 0.8)]
+    n, u, up = face_frame(t)
+    verts, uv, faces = [], [], []
+
+    def vertex(x, y, px, py):
+        verts.append(41 * n + x * u + (z + y) * up)
+        uv.append((px / 545, 1 - py / 820))
+        return len(verts) - 1
+
+    levels = np.linspace(w - h, h - w, 5)
+    for row, (height, (cx, cy, r, skew)) in enumerate(zip(levels, rails, strict=True)):
+        for col, x in enumerate(np.linspace(-1, 1, 13)):
+            i = vertex(x * w, height, cx + x * (r + 12), cy - x * skew)
+            if row and col:
+                faces.extend([(i - 14, i - 13, i), (i - 14, i, i - 1)])
+    for sign, idx, rise in [(-1, 0, 133), (1, 4, 84)]:
+        cx, cy, r, skew = rails[idx]
+        center = 13 * idx + 6
+        last = center + 6
+        for a in np.linspace(0, np.pi, segments)[1:]:
+            x, y = np.cos(a), sign * np.sin(a)
+            i = vertex(x * w, levels[idx] + w * y, cx + x * r, cy - skew * x - rise * y)
+            faces.append((center, last, i) if sign > 0 else (center, i, last))
+            last = i
+    glass = trimesh.Trimesh(verts, faces, process=False)
+    glass.visual = trimesh.visual.TextureVisuals(uv=uv)
+    return glass
+
+
 def architecture(walk=False):
     wall = octagon([(45, 0), (45, 56)])
     if walk:
@@ -160,33 +191,24 @@ def architecture(walk=False):
         if i == 4:
             continue
         w, h, z = (3.8, 5.6, 42) if i == 0 else (4.6, 14.4, 30)
-        frame = outline_cutter(t, capsule_pts(w + 1.9, h + 1.9), z, 45 if walk else 44.6, 45.85)
-        hole = outline_cutter(t, capsule_pts(w, h), z, 38 if walk else 40, 47)
+        segments = 33 if walk else 12
+        frame = outline_cutter(t, capsule_pts(w + 1.9, h + 1.9, segments), z, 45 if walk else 44.6, 45.85)
+        hole = outline_cutter(t, capsule_pts(w, h, segments), z, 38 if walk else 40, 47)
         yield "Trim", difference(frame, hole)
         cuts.append(hole)
         n, u, up = face_frame(t)
-        d = 41 if walk else 40
         if walk:
-            glass = outline_cutter(t, capsule_pts(w, h), z, d - 0.1, d)
-            yield "Glass", glass.submesh([abs(glass.face_normals @ n) > 0.99], append=True)
-        for offset in [0] if not walk else [-w * 0.72, 0, w * 0.72]:
-            yield (
-                "Iron",
-                rod(
-                    n * d + offset * u + (z - h) * up,
-                    n * d + offset * u + (z + h) * up,
-                    0.13 if walk else 0.56,
-                ),
-            )
+            yield "Glass", glazing(t, w, h, z, segments)
+            if i:
+                for dz in np.linspace(w - h, h - w, 5):
+                    center = 41 * n + (z + dz) * up
+                    yield "Iron", rod(center - w * u, center + w * u, 0.13)
+                yield "Iron", rod(41 * n + (z - h) * up, 41 * n + (z + h) * up, 0.13)
+            continue
+        yield "Iron", rod(40 * n + (z - h) * up, 40 * n + (z + h) * up, 0.56)
         for dz in np.linspace(w - h, h - w, 4 if i else 2):
-            yield (
-                "Iron",
-                rod(
-                    n * d - w * u + (z + dz) * up,
-                    n * d + w * u + (z + dz) * up,
-                    0.13 if walk else 0.56,
-                ),
-            )
+            center = 40 * n + (z + dz) * up
+            yield "Iron", rod(center - w * u, center + w * u, 0.56)
     portal = box(45.75, 0, 14, 1.5, 22, 28) if walk else box(45, 0, 14, 3, 22, 28)
     door = box(43, 0, 12.5, 12 if walk else 7, 17, 27)
     yield "Sandstone", difference(portal, door)

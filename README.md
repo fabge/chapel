@@ -6,6 +6,10 @@ Open [Walk.html](Walk.html) in a WebGL 2 browser. Hold **W** from **Approach** t
 
 In Blender 4.5, press Space to play the camera path at 24 fps. Use rendered shading to see the packed artwork and lighting. The browser shares the geometry and uses real-time lighting with simplified collision boundaries.
 
+## Publishing
+
+`make publish` publishes the local Walk.html as index.html on the dedicated GitHub Pages branch alongside its CNAME. The [public walkthrough](https://gerchsheim.fabiangeiger.com/) has walking controls. Review is available when you open Walk.html locally. Commits on main do not deploy.
+
 ## Review
 
 Press **R** or choose **Review** in Walk.html, click a detail and enter a note. The downloaded JSON contains the screenshot, camera, selected material, 3D point and note. Drop it into Walk.html to return to the marked spot. Hold **B** to compare the saved screenshot. Press **Esc** to resume walking from that position.
