@@ -229,6 +229,10 @@ def architecture(walk=False):
             ),
         ),
     )
+    yield "Copper", octagon([(9.7, 117), (10.35, 118), (10.35, 121.3), (10, 121.8)])
+    for t in ANGLES:
+        n, _, up = face_frame(t + P)
+        yield "Dark", rod(10.38 * n + 120 * up, 10.38 * n + 139 * up, 0.49)
     yield "Copper", octagon([(10, 138), (12, 140), (12, 141), (10, 142)])
     yield (
         "Copper",
@@ -237,11 +241,15 @@ def architecture(walk=False):
             sections=48,
         ),
     )
-    yield "Dark", rod([0, 0, 161], [0, 0, 194], 1.26)
+    yield "Dark", solid([(1.35, 161), (0.83, 177), (0.66, 194)], 16)
     yield "Gold", trimesh.creation.icosphere(3, 3).apply_translation([0, 0, 177])
-    yield "Dark", box(0, 0, 188, 2, 12, 2)
-    for y in [-6, 6]:
-        yield "Dark", box(0, y, 188, 2, 1.6, 4)
+    yield "Dark", rod([0, -5.7, 188], [0, 5.7, 188], 0.67)
+    for sign in (-1, 1):
+        for level in (-1, 1):
+            scroll = trimesh.creation.torus(1.34, 0.42, major_sections=24, minor_sections=8)
+            scroll.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+            yield "Dark", scroll.apply_translation([0, sign * 1.82, 188 + level * 1.82])
+        yield "Dark", trimesh.creation.icosphere(2, 0.92).apply_translation([0, sign * 5.45, 188])
 
 
 def build():

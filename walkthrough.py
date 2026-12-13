@@ -39,10 +39,11 @@ colors.update(
     Bark="544235",
     Field="82924a",
     Meadow="b1a268",
-    Shade="233c12",
-    Blossom="e9b5b1",
-    Leaf="4f7524",
-    Lime="83a13d",
+    Shade="324619",
+    Ivory="fff0c1",
+    Rose="df6272",
+    Leaf="60812a",
+    Lime="9cba48",
     Corpus="ffffff",
 )
 textures["Corpus"] = 37
@@ -173,10 +174,14 @@ for s in [-1, 1]:
         add("Gold", rod(p, p + up * 0.7, 0.14))
         add("Gold", rod(p + up * 0.7, p + up * 0.82, 0.54))
         add("Linen", rod(p + up * 0.82, p + up * 1.7, 0.41))
+    for h in [5, 8, 9]:
+        add("Iron", box(-26, s * 4.25, h, 2.1, 8.5, 0.15))
+    add("Iron", rod([-26, s * 8, 2.3], [-26, 0, 5], 0.065))
+    add("Iron", rod([-26, s * 8, 8], [-26, 0, 5], 0.065))
     for y in [7.6, 8.5]:
         add("Iron", rod([-26, s * y, 2], [-26, s * y, 9], 0.12))
-    for h in [5, 8, 9]:
-        add("Iron", box(-26, 0, h, 2.1, 17, 0.15))
+    for k in range(3):
+        add("Iron", box(-26, s * 4.25, 9.5 + k * 0.48, 0.18, 8.5, 0.09))
     for k in range(7):
         add("Gold", rod([-26, s * (0.55 + k), 9], [-26, s * (0.55 + k), 9.44], 0.36))
     add("Wood", box(49, s * 8.6, 14, 8.5, 0.7, 24))
@@ -185,7 +190,11 @@ for s in [-1, 1]:
     for x in [-12, -3, 6, 15]:
         add("Wood", box(x, s * 18, 6.6, 4.4, 22, 0.55))
         add("Wood", box(x + 2, s * 18, 9, 0.6, 22, 6))
+        add("Wood", box(x + 2, s * 18, 12.1, 0.94, 22.4, 0.48))
+        add("Wood", box(x - 1.6, s * 18, 3.2, 1.4, 21, 0.34))
         for y in [7, 29]:
+            add("Wood", box(x, s * y, 9.2, 5.25, 0.93, 0.42))
+            add("Wood", box(x, s * y, 2.48, 5.6, 1, 0.62))
             add("Wood", box(x, s * y, 5.6, 5, 0.65, 7))
 courtyard(add)
 for name, geometry, instances in vegetation():
@@ -211,13 +220,15 @@ for name, color in colors.items():
         mat.node_tree.links.new(tex.outputs[0], shader.inputs["Base Color"])
         if name == "Glass":
             mat.node_tree.links.new(tex.outputs[0], shader.inputs["Emission Color"])
-            shader.inputs["Emission Strength"].default_value = 2
+            shader.inputs["Emission Strength"].default_value = 4
     if name in SCALES or name == "Stone":
         bump = mat.node_tree.nodes.new("ShaderNodeBump")
         bump.inputs["Distance"].default_value = 0.035 if name == "Stone" else 0.004
         bump.inputs["Strength"].default_value = 0.48
         mat.node_tree.links.new(tex.outputs[0], bump.inputs["Height"])
         mat.node_tree.links.new(bump.outputs[0], shader.inputs["Normal"])
+    if name in ("Wood", "Tile", "Marble"):
+        shader.inputs["Roughness"].default_value = 0.32
     if name == "Bulb":
         shader.inputs["Transmission Weight"].default_value = 0.91
         shader.inputs["Roughness"].default_value = 0.1
@@ -233,6 +244,7 @@ for name, m, uv, instances in parts:
     verts = (m.vertices / 10).round(5).tolist()
     faces = m.faces.tolist()
     mesh = bpy.data.meshes.new(name)
+    mesh["part"] = len(data)
     mesh.from_pydata(verts, [], faces)
     if uv is not None:
         uv = np.asarray(uv).round(5).tolist()
@@ -266,15 +278,27 @@ sun.data.energy = 5
 sun.data.angle = 0.12
 bpy.ops.object.light_add(type="POINT", location=(0, 0, 2.85))
 lamp = bpy.context.object.data
-lamp.energy = 98
+lamp.energy = 55
 lamp.color = (1, 0.82, 0.59)
 lamp.shadow_soft_size = 1.1
 for center in bulbs:
     bpy.ops.object.light_add(type="POINT", location=center - [0, 0, 0.165])
     bulb_light = bpy.context.object.data
-    bulb_light.energy = 33
+    bulb_light.energy = 15
     bulb_light.color = (1, 0.81, 0.56)
     bulb_light.shadow_soft_size = 0.13
+for t in ANGLES:
+    if np.isclose(np.sin(t), 0):
+        continue
+    n, _, up = face_frame(t)
+    bpy.ops.object.light_add(type="AREA", location=3.87 * n + 3 * up)
+    window = bpy.context.object
+    window.rotation_euler = Vector(-n).to_track_quat("-Z", "Y").to_euler()
+    window.data.shape = "RECTANGLE"
+    window.data.size = 0.8
+    window.data.size_y = 2.55
+    window.data.energy = 99 if n[1] < 0 else 22
+    window.data.color = (0.84, 0.92, 1)
 bpy.ops.object.camera_add()
 cam = scene.camera = bpy.context.object
 cam.data.lens = 22
@@ -294,6 +318,7 @@ for frame, pos, target in [
     for key in ["location", "rotation_euler"]:
         cam.keyframe_insert(key, frame=frame)
 scene.frame_end = 380
+scene.view_settings.look = "AgX - High Contrast"
 scene.render.engine = "CYCLES"
 scene.cycles.samples = 14
 scene.cycles.use_denoising = True

@@ -6,7 +6,7 @@ import trimesh
 
 from build_chapel import box, rod, solid
 
-TREES = [(106, -46), (106, 46)]
+TREES = [(106, -39), (106, 39)]
 HEDGES = [(-80, 0, 12, 222)]
 for side in [-1, 1]:
     HEDGES.extend([(124, side * 67, 16, 85), (21, side * 105, 190, 12)])
@@ -51,8 +51,14 @@ def relief():
     polygon = shapely.Polygon(outline)
     triangles = shapely.constrained_delaunay_triangles(polygon)
     base = np.array([list(t.exterior.coords)[:3] for t in triangles.geoms]).reshape(-1, 2)
+    # Round the photographic relief by lifting interior samples away from its outline.
+    for _ in range(3):
+        a, b, c = base.reshape(-1, 3, 2).transpose(1, 0, 2)
+        ab, bc, ca = (a + b) / 2, (b + c) / 2, (c + a) / 2
+        base = np.stack([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca], axis=1).reshape(-1, 2)
+    depth = shapely.distance(polygon.boundary, shapely.points(base))
     uv = np.c_[base[:, 0] / 326, 1 - base[:, 1] / 490]
-    verts = np.c_[np.full(len(base), 109.41), (base[:, 0] - 158) * 0.143, (344 - base[:, 1]) * 0.143]
+    verts = np.c_[109.41 + 0.48 * np.sqrt(depth), (base[:, 0] - 158) * 0.143, (344 - base[:, 1]) * 0.143]
     mesh = trimesh.Trimesh(verts, np.arange(len(base)).reshape(-1, 3), process=False)
     mesh.fix_normals()
     if mesh.face_normals[0, 0] < 0:
@@ -102,6 +108,7 @@ def vegetation():
     clusters = []
     hedge = []
     branches = []
+    flowers = {"Ivory": [], "Rose": []}
     for x, y in TREES:
         root = np.array([x, y, 0.0])
         for j in range(12):
@@ -115,29 +122,56 @@ def vegetation():
         for j in range(14):
             angle = j * 2.4
             n = np.array([np.cos(angle), np.sin(angle), 0])
-            fork = trunk + n * rng.uniform(6, 16) + up * rng.uniform(12, 26)
+            fork = trunk + n * rng.uniform(7, 18) + up * rng.uniform(4, 21)
             branches.append(rod(trunk + up * rng.uniform(-3, 6), fork, rng.uniform(0.8, 1.45)))
             for _ in range(5):
-                tip = fork + np.multiply(rng.normal(size=3), [6, 6, 6]) + n * 6 + up * 10
-                branches.append(rod(fork, tip, 0.51))
+                tip = fork + np.multiply(rng.normal(size=3), [6, 6, 6]) + n * (9 if y < 0 else 7) + up * (7 if y < 0 else 4)
+                ends = []
                 for _ in range(5):
-                    end = tip + rng.normal(0, 4, 3) + up * 3
-                    branches.append(rod(tip, end, 0.18))
-                    clusters.append([*(end / 10), rng.uniform(0, 6.28), rng.uniform(0.72, 1.32)])
+                    end = tip + rng.normal(0, 3.6, 3) + up * 3
+                    end[2] = min(
+                        end[2],
+                        (72 if y < 0 else 65) - 0.019 * np.sum((end[:2] - root[:2]) ** 2) + rng.normal(),
+                    )
+                    ends.append(end)
+                    clusters.append([*(end / 10), rng.uniform(0, 6.28), rng.uniform(0.87, 1.46)])
+                    if rng.random() < 0.54:
+                        flowers["Ivory" if y < 0 else "Rose"].append(
+                            [*((end + up * 5 + n * 2) / 10), rng.uniform(0, 6.28), rng.uniform(0.7, 1.3)],
+                        )
+                junction = 0.23 * fork + 0.77 * np.mean(ends, axis=0)
+                branches.append(rod(fork, junction, 0.51))
+                branches.extend(rod(junction, end, 0.18) for end in ends)
+    for name, positions in flowers.items():
+        florets = []
+        for k in range(22):
+            angle = k * 2.4
+            r = 0.56 - 0.018 * k
+            floret = trimesh.creation.icosphere(0, 0.35 - 0.009 * k)
+            florets.append(floret.apply_translation([r * np.cos(angle), r * np.sin(angle), k * 0.14]))
+        yield name, trimesh.util.concatenate(florets), positions
     yield "Bark", trimesh.util.concatenate(branches), None
     for x, y, width, length in HEDGES:
         for i in np.linspace(-width / 2, width / 2, int(width / 4) + 1):
             for j in np.linspace(-length / 2, length / 2, int(length / 4) + 1):
                 for z in [2, 6, 10]:
                     if z == 10 or abs(i) == width / 2 or abs(j) == length / 2:
-                        hedge.append([(x + i) / 10, (y + j) / 10, z / 10, rng.uniform(0, 6.28), 0.56])
-    for name in ["Leaf", "Lime", "Shade", "Blossom"]:
+                        hedge.append(
+                            [
+                                (x + i) / 10,
+                                (y + j) / 10,
+                                (z + rng.uniform(-0.6, 0.6)) / 10,
+                                rng.uniform(0, 6.28),
+                                rng.uniform(0.46, 0.64),
+                            ],
+                        )
+    for name in ["Leaf", "Lime", "Shade"]:
         verts = []
         faces = []
-        for _ in range(17 if name != "Blossom" else 3):
+        for _ in range(18):
             axis = rng.normal(size=3)
             axis /= np.linalg.norm(axis)
-            start = axis * rng.uniform(0.3, 4)
+            start = axis * rng.uniform(0.3, 4.8)
             for k in range(5):
                 t = k * 1.257
                 d = np.array([np.cos(t), np.sin(t), rng.uniform(-0.95, 0.36)])
@@ -148,5 +182,5 @@ def vegetation():
                 faces.extend(
                     [[i, i + 2, i + 1], [i, i + 3, i + 2], [i + 1, i + 2, i + 4], [i + 2, i + 3, i + 4]],
                 )
-        positions = clusters[::4] if name == "Blossom" else [*clusters, *hedge]
+        positions = [*clusters, *hedge]
         yield name, trimesh.Trimesh(verts, faces, process=False), positions

@@ -1,0 +1,230 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gerchsheim · Reference study</title>
+<style>
+  body {
+    background: #121719;
+    color: #ece8dd;
+    font: 15px system-ui;
+    margin: 2vw auto;
+    width: 95vw;
+  }
+  header,
+  section {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  h1 {
+    font: 30px Georgia;
+    margin: 0 auto 0 0;
+  }
+  select,
+  button {
+    padding: 9px;
+    color: inherit;
+    background: #263137;
+    border: 1px solid #485758;
+    border-radius: 6px;
+    font: inherit;
+  }
+  input {
+    accent-color: #e4ba74;
+  }
+  p {
+    color: #b5c5c7;
+  }
+  main {
+    overflow: auto;
+    background: #080b0c;
+    text-align: center;
+  }
+  canvas {
+    display: block;
+    margin: auto;
+    max-height: 70vh;
+    max-width: 100%;
+    width: auto;
+    touch-action: none;
+    cursor: ew-resize;
+  }
+  .zoom canvas {
+    max-width: none;
+    max-height: none;
+    height: auto !important;
+    width: 180%;
+  }
+</style>
+<header>
+  <h1>Gerchsheim · Reference study</h1>
+  <select id="view" aria-label="View"></select>
+  <select id="detail" aria-label="Detail"></select>
+  <select id="engine" aria-label="Renderer">
+    <option>Cycles</option>
+    <option>Browser</option>
+  </select>
+  <select id="source" aria-label="Reference">
+    <option>Photograph</option>
+    <option>Other renderer</option>
+    <option>Baseline</option>
+  </select>
+  <select id="mode" aria-label="Comparison">
+    <option>Pair</option>
+    <option>Split</option>
+    <option>Overlay</option>
+    <option>Edges</option>
+    <option>Heatmap</option>
+    <option>Landmarks</option>
+  </select>
+</header>
+<p id="stats"></p>
+<main><canvas></canvas></main>
+<section>
+  <p id="legend"></p>
+  <input id="mix" type="range" aria-label="Blend" /><button>Zoom</button>
+</section>
+<script>
+  const report = STUDY_DATA;
+  const $ = (s) => document.querySelector(s),
+    c = $("canvas"),
+    ctx = c.getContext("2d");
+  const [view, detail, engine, source, mode] =
+      document.querySelectorAll("select"),
+    slider = $("#mix");
+  for (const name of Object.keys(report.views)) view.add(new Option(name));
+  const crops = {
+    Court: {
+      Roof: [178, 0, 124, 145],
+      Trees: [0, 0, 420, 211],
+      Cross: [166, 132, 78, 143],
+    },
+    Gate: {
+      Entrance: [120, 78, 76, 129],
+      Window: [201, 70, 44, 106],
+      Bench: [229, 177, 71, 66],
+    },
+    Altar: {
+      Painting: [40, 70, 178, 204],
+      Stand: [66, 276, 127, 99],
+      Pews: [0, 295, 270, 125],
+    },
+    Ceiling: { Socket: [264, 60, 55, 49], Hub: [154, 116, 68, 61] },
+  };
+  function details() {
+    detail.replaceChildren(new Option("Full frame"));
+    for (const name of Object.keys(crops[view.value]))
+      detail.add(new Option(name));
+  }
+  view.oninput = details;
+  details();
+  let version = 0;
+  async function draw() {
+    const id = ++version,
+      v = report.views[view.value],
+      e = engine.value,
+      m = mode.value,
+      key = view.value + "-" + e;
+    const [left, top, w, h] = detail.selectedIndex
+      ? crops[view.value][detail.value].map((n) => n * 2)
+      : [0, 0, ...v.size];
+    const paint = (image, x = 0) =>
+      ctx.drawImage(image, left, top, w, h, x, 0, w, h);
+    const metric = v.metrics[e];
+    $("#stats").textContent =
+      "Camera fit " +
+      v.rms.toFixed(1) +
+      " px RMS · Photo error (0–255)   RGB " +
+      metric.rgb +
+      (metric.baseline === undefined
+        ? ""
+        : " (baseline " + metric.baseline + ")") +
+      "   /   edges " +
+      metric.edge +
+      " · Browser " +
+      report.ms[view.value] +
+      " ms/frame · Closed STL " +
+      report.height +
+      " mm";
+    source.disabled = ["Edges", "Heatmap", "Landmarks"].includes(m);
+    source.options[2].disabled = !v.baseline.includes(e);
+    if (source.options[2].disabled && source.selectedIndex === 2)
+      source.selectedIndex = 0;
+    source.options[1].textContent = e === "Cycles" ? "Browser" : "Cycles";
+    const ref = source.disabled ? 0 : source.selectedIndex;
+    const files = [
+      view.value + "-photo.jpg",
+      view.value + "-" + (e === "Cycles" ? "Browser" : "Cycles") + ".png",
+      "baseline/" + key + ".png",
+    ];
+    const urls = [files[ref], key + ".png"];
+    if (m === "Edges" || m === "Heatmap")
+      urls.splice(0, 2, key + (m === "Edges" ? "-edges" : "-heat") + ".png");
+    const images = await Promise.all(
+      urls.map(async (url) => {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        return img;
+      }),
+    );
+    if (id !== version) return;
+    c.width = m === "Pair" ? w * 2 : w;
+    c.height = h;
+    c.style.aspectRatio = c.width + "/" + h;
+    c.style.height = "min(70vh," + (95 * h) / c.width + "vw)";
+    paint(images[0]);
+    slider.hidden = !["Split", "Overlay"].includes(m);
+    const t = slider.value / 100;
+    if (m === "Pair") paint(images[1], w);
+    if (m === "Split") {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(t * w, 0, w, h);
+      ctx.clip();
+      paint(images[1]);
+      ctx.restore();
+      ctx.fillStyle = "white";
+      ctx.fillRect(t * w, 0, 2, h);
+    }
+    if (m === "Overlay") {
+      ctx.globalAlpha = t;
+      paint(images[1]);
+    }
+    if (m === "Landmarks") ctx.translate(-left, -top);
+    if (m === "Landmarks")
+      for (const [i, [x, y]] of v.marks.entries()) {
+        const [u, z] = v.projected[i];
+        ctx.strokeStyle = "white";
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(u, z);
+        ctx.stroke();
+        ctx.fillStyle = "#ff6245";
+        ctx.fillRect(x - 4, y - 4, 8, 8);
+        ctx.fillStyle = "cyan";
+        ctx.fillRect(u - 3, z - 3, 6, 6);
+      }
+    $("#legend").textContent =
+      {
+        Edges: "Red · photograph    Cyan · render    White · overlap",
+        Heatmap: "Brighter pixels indicate a larger color difference",
+        Landmarks: "Red · hand-picked    Cyan · projected model points",
+      }[m] || source.selectedOptions[0].textContent + "   /   " + e;
+  }
+  document.oninput = draw;
+  c.onpointerdown = (e) => {
+    c.setPointerCapture(e.pointerId);
+    if (mode.value !== "Overlay") mode.value = "Split";
+    c.onpointermove(e);
+  };
+  c.onpointermove = (e) => {
+    if (c.hasPointerCapture(e.pointerId)) {
+      slider.value = (100 * e.offsetX) / c.clientWidth;
+      draw();
+    }
+  };
+  $("button").onclick = () => $("main").classList.toggle("zoom");
+  draw();
+</script>

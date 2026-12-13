@@ -1,7 +1,7 @@
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import data from "./scene.json";
-const [palette, images, parts, trees, hedges] = data;
+const [palette, images, parts, trees, hedges, atlas, lighting] = data;
 const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(63, 1, 0.025, 450);
 camera.up.set(0, 0, 1);
@@ -32,8 +32,10 @@ document.body.append(renderer.domElement);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFShadowMap;
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-let ceilingView = false;
+let ceilingView = false,
+  fixed = false;
 onresize = () => {
+  if (fixed) return;
   camera.aspect = innerWidth / innerHeight;
   camera.fov = T.MathUtils.radToDeg(
     2 * Math.atan((ceilingView ? 1.05 : 0.615) / Math.min(1, camera.aspect)),
@@ -76,10 +78,16 @@ for (const [name, hex] of Object.entries(palette)) {
     mat.roughness = 0.14;
     mat.emissive.set(0x856237);
   }
+  mat.name = name;
   materials[name] = mat;
 }
 const groups = {};
-for (const [name, verts, faces, uv, instances] of parts) {
+const lightMap = new T.TextureLoader().load("data:image/png;base64," + atlas);
+lightMap.colorSpace = T.SRGBColorSpace;
+lightMap.channel = 1;
+lightMap.generateMipmaps = false;
+lightMap.minFilter = T.LinearFilter;
+for (const [index, [name, verts, faces, uv, instances]] of parts.entries()) {
   const g = new T.BufferGeometry();
   g.setAttribute("position", new T.Float32BufferAttribute(verts.flat(), 3));
   if (uv) g.setAttribute("uv", new T.Float32BufferAttribute(uv.flat(), 2));
@@ -103,7 +111,20 @@ for (const [name, verts, faces, uv, instances] of parts) {
     scene.add(leaves);
     continue;
   }
-  (groups[name] ??= []).push(g.toNonIndexed());
+  const mesh = g.toNonIndexed();
+  if (lighting[index]) {
+    mesh.setAttribute("uv1", new T.Float32BufferAttribute(lighting[index], 2));
+    const key = name + " interior";
+    materials[key] ??= new T.MeshBasicMaterial({
+      name,
+      color: materials[name].color,
+      map: materials[name].map,
+      side: T.DoubleSide,
+      lightMap,
+      lightMapIntensity: Math.PI * 3.1,
+    });
+    (groups[key] ??= []).push(mesh);
+  } else (groups[name] ??= []).push(mesh);
 }
 for (const [name, group] of Object.entries(groups)) {
   const mesh = new T.Mesh(mergeGeometries(group), materials[name]);
@@ -140,6 +161,8 @@ function pathY(x) {
   );
 }
 function jump(x, angle) {
+  finish();
+  fixed = false;
   ceilingView = angle > 1;
   onresize();
   autoLook = true;
@@ -154,13 +177,134 @@ document.getElementById("ceiling").onclick = () => {
   jump(0, 1.54);
   autoLook = false;
 };
-jump(23, 0.32);
 const keys = new Set();
-onkeydown = (e) => keys.add(e.code);
-onkeyup = (e) => keys.delete(e.code);
-onblur = () => keys.clear();
+onkeydown = (e) => {
+  if (e.code === "KeyR" && !e.repeat) review.click();
+  if (e.code === "Escape") resume();
+  if (fixed && e.code === "KeyB") original.hidden = false;
+  keys.add(e.code);
+};
+onkeyup = (e) => {
+  if (e.code === "KeyB") original.hidden = true;
+  keys.delete(e.code);
+};
+onblur = () => {
+  original.hidden = true;
+  keys.clear();
+};
 const canvas = renderer.domElement;
-canvas.onpointerdown = (e) => canvas.setPointerCapture(e.pointerId);
+const original = document.createElement("img");
+original.style.cssText = "position:fixed;left:0;top:0;pointer-events:none";
+original.hidden = true;
+document.body.append(original);
+const pin = document.createElement("span");
+document.body.append(pin);
+pin.style.cssText =
+  "position:fixed;transform:translate(-50%,-50%);border:2px solid white;box-shadow:0 0 0 2px #c34a21;border-radius:50%;width:18px;height:18px;pointer-events:none";
+pin.hidden = true;
+const review = document.querySelector("#review"),
+  notice = document.querySelector("output");
+let selecting = false;
+jump(23, 0.32);
+function finish() {
+  original.hidden = true;
+  original.removeAttribute("src");
+  pin.hidden = true;
+  selecting = false;
+  notice.hidden = true;
+  canvas.style.cursor = "";
+}
+function resume() {
+  finish();
+  if (!fixed) return;
+  const direction = camera.getWorldDirection(new T.Vector3());
+  yaw = Math.atan2(direction.y, -direction.x);
+  pitch = Math.asin(direction.z);
+  ceilingView = camera.fov > 100;
+  fixed = false;
+  autoLook = false;
+  keys.clear();
+  onresize();
+}
+review.onclick = () => {
+  if (fixed) return resume();
+  if (selecting) return finish();
+  selecting = true;
+  keys.clear();
+  canvas.style.cursor = "crosshair";
+  notice.hidden = false;
+  notice.textContent =
+    "Click a detail to save a note · Drop a saved JSON here to revisit · Esc to cancel";
+};
+canvas.onpointerdown = (e) => {
+  if (fixed) return;
+  if (!selecting) return canvas.setPointerCapture(e.pointerId);
+  const pixel = [e.clientX / innerWidth, e.clientY / innerHeight];
+  const ray = new T.Raycaster();
+  ray.setFromCamera(new T.Vector2(pixel[0] * 2 - 1, 1 - pixel[1] * 2), camera);
+  const hit = ray.intersectObjects(scene.children)[0];
+  const material = hit.object.material.name || "Sky";
+  const note = prompt("Feedback on " + material);
+  finish();
+  if (!note) return;
+  renderer.render(scene, camera);
+  const entry = {
+    note,
+    material,
+    point: hit.point.toArray(),
+    pixel,
+    position: pos.toArray(),
+    rotation: camera.quaternion.toArray(),
+    size: [innerWidth, innerHeight],
+    focal: innerHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)),
+    screenshot: canvas.toDataURL("image/jpeg", 0.94),
+  };
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(
+    new Blob([JSON.stringify(entry)], { type: "application/json" }),
+  );
+  link.download = "chapel-" + Date.now() + ".json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+window.showCamera = ({ position, rotation, focal, size: [width, height] }) => {
+  fixed = true;
+  pos.fromArray(position);
+  camera.quaternion.fromArray(rotation);
+  camera.aspect = width / height;
+  camera.fov = T.MathUtils.radToDeg(2 * Math.atan(height / (2 * focal)));
+  camera.updateProjectionMatrix();
+  const scale = Math.min(innerWidth / width, innerHeight / height);
+  renderer.setSize(width * scale, height * scale);
+  renderer.render(scene, camera);
+};
+ondragover = (e) => e.preventDefault();
+ondrop = async (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer.files[0];
+  if (!file?.name.endsWith(".json")) return;
+  const entry = JSON.parse(await file.text());
+  finish();
+  window.showCamera(entry);
+  if (entry.screenshot.startsWith("data:image/jpeg;base64,")) {
+    original.src = entry.screenshot;
+    original.width = canvas.clientWidth;
+    original.height = canvas.clientHeight;
+  }
+  pin.hidden = false;
+  pin.style.left = canvas.clientWidth * entry.pixel[0] + "px";
+  pin.style.top = canvas.clientHeight * entry.pixel[1] + "px";
+  notice.hidden = false;
+  notice.textContent =
+    entry.material +
+    " · " +
+    entry.note +
+    " · Hold B for saved image · Esc to resume";
+};
+T.DefaultLoadingManager.onLoad = () => {
+  window.loaded = true;
+};
+
 canvas.onpointermove = (e) => {
   if (!canvas.hasPointerCapture(e.pointerId)) return;
   autoLook = false;
@@ -195,6 +339,7 @@ function allowed(x, y) {
 }
 let last = 0;
 renderer.setAnimationLoop((time) => {
+  if (fixed || selecting) return renderer.render(scene, camera);
   const dt = Math.min(0.05, (time - last) / 1000);
   last = time;
   const f =
