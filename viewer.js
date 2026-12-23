@@ -259,15 +259,6 @@ sun.shadow.bias = -0.0004;
 const lamp = new T.PointLight(0xffe6c6, 4, 7);
 lamp.position.z = 2.7;
 scene.add(sun, lamp);
-const daylight = new T.PMREMGenerator(renderer);
-skyMap.onUpdate = () => {
-  skyMap.onUpdate = null;
-  const surroundings = new T.Scene();
-  surroundings.add(new T.Mesh(sky, dome.material));
-  scene.environment = daylight.fromScene(surroundings, 0, 1, 12000).texture;
-  scene.environmentIntensity = 1.25;
-  dirty = true;
-};
 let yaw = 0,
   pitch = 0.32,
   autoLook = true;
@@ -474,6 +465,15 @@ if (review) {
   };
 }
 T.DefaultLoadingManager.onLoad = () => {
+  const surroundings = new T.Scene();
+  surroundings.add(new T.Mesh(sky, dome.material));
+  scene.environment = new T.PMREMGenerator(renderer).fromScene(
+    surroundings,
+    0,
+    1,
+    12000,
+  ).texture;
+  scene.environmentIntensity = 1.25;
   dirty = true;
   sun.shadow.needsUpdate = true;
   document.getElementById("loading")?.remove();

@@ -28,6 +28,14 @@ try {
   const touchPoints = [{ x: x + width / 2, y: y + height / 2 }];
   const frame = () =>
     page.screenshot({ clip: { x: 400, y: 140, width: 480, height: 360 } });
+  await page.waitForTimeout(300);
+  const first = await frame();
+  await page.evaluate(() => dispatchEvent(new Event("resize")));
+  await page.waitForTimeout(300);
+  assert.ok(
+    first.equals(await frame()),
+    "The first view should be complete without moving",
+  );
   for (const type of ["touchEnd", "touchCancel"]) {
     const before = await frame();
     await input.send("Input.dispatchTouchEvent", {
