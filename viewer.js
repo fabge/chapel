@@ -255,6 +255,7 @@ sun.shadow.mapSize.set(4096, 4096);
 sun.shadow.autoUpdate = false;
 sun.shadow.needsUpdate = true;
 sun.shadow.normalBias = 0.03;
+sun.shadow.bias = -0.0004;
 const lamp = new T.PointLight(0xffe6c6, 4, 7);
 lamp.position.z = 2.7;
 scene.add(sun, lamp);

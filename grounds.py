@@ -135,12 +135,13 @@ def stations(places):
     block = trimesh.convex.convex_hull(np.concatenate([box(0, 0, -2.6, w, w, h).vertices for w, h in [(5.7, 5), (5.5, 5.2)]]))
     stone = trimesh.util.concatenate([block, box(1.4, 0, -5.6, 7.5, 7.5, 1.6)])
     relief = trimesh.Trimesh([[0.18, y, z] for y, z in opening], [[0, 1, 2], [0, 2, 3]], process=False)
+    grain = project(stone, 5.7)
     for k, (x, y, z, angle) in enumerate(places):
         pose = trimesh.transformations.rotation_matrix(angle, [0, 0, 1])
         pose[:3, 3] = 10 * x, 10 * y, 10 * z + 5.4
         corners = np.array([(0, 0), (1, 0), (1, 1), (0, 1)])
         yield "Cast", iron.copy().apply_transform(pose), None
-        yield "Plinth", stone.copy().apply_transform(pose), project(stone, 5.7)
+        yield "Plinth", stone.copy().apply_transform(pose), grain
         yield "Stations", relief.copy().apply_transform(pose), np.add(corners, [k % 7, 1 - k // 7]) / [7, 2]
 
 

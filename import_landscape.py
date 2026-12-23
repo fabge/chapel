@@ -148,7 +148,7 @@ data["hills_terrain"] = np.column_stack([local(offset), np.r_[height(edge), dist
 query = """[out:json];
 node["generator:source"="wind"](around:9000,49.7021,9.7866);out;
 node["historic"="wayside_shrine"]["name"](around:260,49.7021,9.7866);out;
-way["name"="Stationsbergweg"](around:400,49.7021,9.7866);out geom;"""
+"""
 request = urllib.request.Request("https://overpass-api.de/api/interpreter", urllib.parse.urlencode({"data": query}).encode(), {"User-Agent": "chapel-landscape"})
 with urllib.request.urlopen(request, timeout=90) as response:
     elements = json.load(response)["elements"]
@@ -157,14 +157,6 @@ with urllib.request.urlopen(request, timeout=90) as response:
 def position(points):
     return np.column_stack(transform(4326, 25832, [p["lon"] for p in points], [p["lat"] for p in points])) - ORIGIN[:2]
 
-
-# Stations of the Cross in order: x, y, height and the direction towards the lane.
-stations = sorted((e for e in elements if "historic" in e["tags"]), key=lambda e: unicodedata.numeric(e["tags"]["name"]) if len(e["tags"]["name"]) == 1 else 10 + unicodedata.numeric(e["tags"]["name"][1]))
-offset = position(stations)
-road = shapely.MultiLineString([local(position(e["geometry"])) for e in elements if e["type"] == "way"])
-places = shapely.points(local(offset))
-towards = shapely.get_coordinates(shapely.line_interpolate_point(road, shapely.line_locate_point(road, places))) - local(offset)
-data["stations"] = np.column_stack([local(offset), height(offset), np.arctan2(towards[:, 1], towards[:, 0])])
 
 # Wind turbines: x, y, base, hub height, rotor diameter
 nodes = [e for e in elements if "generator:source" in e["tags"]]
@@ -285,6 +277,19 @@ for k in range(6):
     data[f"wall_{k}"] = to_local(np.concatenate([p for p, i in zip(wall_parts, wall_kind, strict=True) if i == k]))
 data["frames"], data["panes"] = to_local(frames), to_local(panes)
 
+# Centerline of the lane in aerial pixels, from the village past the chapel.
+lane = [(357, -35), (385, 10), (402, 45), (442, 110), (480, 150), (505, 185), (530, 220), (546, 252), (558, 290), (578, 330), (600, 372), (622, 410)]
+lane += [(655, 445), (690, 520), (716, 585), (746, 645), (782, 718), (801, 800), (818, 898), (832, 945), (864, 1050), (885, 1130), (902, 1190), (925, 1290), (965, 1480), (1000, 1620), (1033, 1800)]
+centerline = shapely.LineString(np.array(lane) * [0.2, -0.2] + [-NEAR, NEAR])
+
+
+def beside_lane(along, distance):
+    """Points at a signed distance from the lane. Positive is east, on the left when walking to the village."""
+    points, ahead = (shapely.get_coordinates(shapely.line_interpolate_point(centerline, along + d)) for d in (-0.5, 0.5))
+    direction = (ahead - points) / np.linalg.norm(ahead - points, axis=1)[:, None]
+    return (points + ahead) / 2 + direction[:, ::-1] * [-1, 1] * np.reshape(distance, (-1, 1)), direction
+
+
 # Trees are local maxima of the surface model above the ground.
 rows = slice(int(ORIGIN[1] - CORNER[1]) - FAR, int(ORIGIN[1] - CORNER[1]) + FAR)
 columns = slice(int(ORIGIN[0] - CORNER[0]) - FAR, int(ORIGIN[0] - CORNER[0]) + FAR)
@@ -301,7 +306,30 @@ for name, spacing, lowest in [("near", 5, 2), ("far", 15, 4)]:
     garden = (x > -11) & (x < 14) & (abs(y) < 12)
     keep = (is_near if name == "near" else ~is_near) & ~garden
     tops = maximum_filter(canopy, 3)[n, e]
+    # Crowns lean over the lane, but their trunks stand beside it.
+    along = shapely.line_locate_point(centerline, shapely.points(centers))
+    middle, direction = beside_lane(along, 0 * along)
+    side = direction[:, 0] * (centers - middle)[:, 1] - direction[:, 1] * (centers - middle)[:, 0]
+    blocking = shapely.distance(centerline, shapely.points(centers)) < 3.4
+    centers[blocking] = beside_lane(along, np.where(side > 0, 3.4, -3.4))[0][blocking]
     data[name + "_trees"] = np.column_stack([local(centers), height(centers), tops])[keep]
+    if name == "near":
+        trunks = centers[keep]
+
+# Stations of the Cross in order: x, y, height and the direction towards the lane.
+# OpenStreetMap gives their place along the lane. The backgrounds of photos 41-68 show their sides.
+numerals = [e for e in elements if "historic" in e["tags"]]
+numerals.sort(key=lambda e: sum(unicodedata.numeric(c) for c in e["tags"]["name"]))
+along = shapely.line_locate_point(centerline, shapely.points(position(numerals)))
+sides = np.array([1 if side == "E" else -1 for side in "WWWEWEWEWEWEWE"])
+shifts = sorted(np.arange(-5, 5.1, 0.25), key=abs)
+for k, side in enumerate(sides):
+    options, _ = beside_lane(along[k] + shifts, np.full(len(shifts), 2.7 * side))
+    clear = np.min(np.linalg.norm(options[:, None] - trunks, axis=2), axis=1) > 1.8
+    along[k] += shifts[np.argmax(clear)]
+offset, direction = beside_lane(along, 2.7 * sides)
+towards = local(direction[:, ::-1] * [1, -1] * sides[:, None])
+data["stations"] = np.column_stack([local(offset), height(offset), np.arctan2(towards[:, 1], towards[:, 0])])
 
 # Paint the ground beneath the modelled trees and their shadows with its surroundings.
 e, n = np.meshgrid(np.arange(1800) / 5 - NEAR, NEAR - np.arange(1800) / 5)
@@ -315,8 +343,6 @@ fill /= sum(gaussian_filter(clear, s) * w for s, w in [(12, 1), (60, 0.01)])[...
 blend = gaussian_filter(covered.astype("f4"), 2)[..., None]
 near = near * (1 - blend) + fill * blend
 
-# Centerline of the lane in aerial pixels.
-lane = [(655, 445), (690, 520), (716, 585), (746, 645), (782, 718), (801, 800), (818, 898), (832, 945), (864, 1050), (885, 1130), (902, 1190), (925, 1290), (965, 1480), (1000, 1620), (1033, 1800)]
 mask = Image.new("L", (3600, 3600))
 ImageDraw.Draw(mask).line([(2 * x, 2 * y) for x, y in lane], fill=255, width=29, joint="curve")
 lane = np.array(mask.resize((1800, 1800), Image.Resampling.BOX), dtype="f4")[..., None] / 255
