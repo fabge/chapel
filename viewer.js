@@ -9,6 +9,7 @@ const [
   images,
   parts,
   trees,
+  stations,
   hedges,
   roughness,
   relief,
@@ -17,34 +18,29 @@ const [
   probes,
 ] = await new Response(stream).json();
 const scene = new T.Scene(),
-  camera = new T.PerspectiveCamera(63, 1, 0.025, 450);
+  camera = new T.PerspectiveCamera(63, 1, 0.05, 12000);
 camera.up.set(0, 0, 1);
-const sky = new T.SphereGeometry(340, 48, 48);
-const shades = [];
-for (let i = 0; i < sky.attributes.position.count; i++) {
-  const height = Math.max(0, sky.attributes.position.getZ(i) / 340);
-  shades.push(
-    ...new T.Color(0xfaf0dc)
-      .lerp(new T.Color(0x5389c2), Math.sqrt(height))
-      .toArray(),
-  );
-}
-sky.setAttribute("color", new T.Float32BufferAttribute(shades, 3));
-scene.add(
-  new T.Mesh(
-    sky,
-    new T.MeshBasicMaterial({
-      side: T.BackSide,
-      vertexColors: true,
-      fog: false,
-    }),
-  ),
+const HAZE = 0xb1b4be;
+const SUN = new T.Vector3(10, -5, 12);
+const sky = new T.SphereGeometry(11000, 64, 48).rotateX(Math.PI / 2);
+const skyUv = sky.attributes.uv;
+// Turn the photographed sun, 60% across the panorama, to the sun lamp.
+const turn = 0.1 + Math.atan2(SUN.y, SUN.x) / (2 * Math.PI);
+for (let i = 0; i < skyUv.count; i++) skyUv.setX(i, turn - skyUv.getX(i));
+const skyMap = new T.TextureLoader().load("data:image/webp;base64," + images.Sky);
+skyMap.colorSpace = T.SRGBColorSpace;
+skyMap.wrapS = T.RepeatWrapping;
+const dome = new T.Mesh(
+  sky,
+  new T.MeshBasicMaterial({ map: skyMap, side: T.BackSide, fog: false }),
 );
-scene.fog = new T.Fog(0xfaf0dc, 50, 330);
+scene.add(dome);
+scene.fog = new T.FogExp2(HAZE, 0.00018);
 const renderer = new T.WebGLRenderer({ antialias: true });
 document.body.append(renderer.domElement);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFShadowMap;
+renderer.toneMapping = T.NeutralToneMapping;
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 let dirty = true;
 let ceilingView = false,
@@ -61,6 +57,34 @@ onresize = () => {
 };
 onresize();
 const materials = {};
+function repeating(name) {
+  const map = new T.TextureLoader().load(
+    "data:image/webp;base64," + images[name],
+  );
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.anisotropy = 8;
+  return map;
+}
+// The aerial photo resolves 20 cm. Add close-up grain for asphalt, soil and grass.
+function groundDetail(mat) {
+  const kinds = { value: repeating("Kinds") };
+  const grain = { value: repeating("Ground") };
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, { kinds, grain });
+    shader.fragmentShader = shader.fragmentShader
+      .replace("void main() {", "uniform sampler2D kinds, grain;\nvoid main() {")
+      .replace(
+        "#include <map_fragment>",
+        `$&
+        vec3 kind = texture2D(kinds, vMapUv).rgb;
+        vec3 fine = texture2D(grain, vMapUv * 150.0).rgb;
+        vec3 wide = texture2D(grain, vMapUv.yx * 31.0).rgb;
+        vec3 mixed = fine * mix(vec3(1.0), wide * 2.0, 0.5);
+        float detail = mix(mix(mixed.b, mixed.g, kind.g), mixed.r, kind.r) * 2.0;
+        diffuseColor.rgb *= mix(1.0, detail, 0.9);`,
+      );
+  };
+}
 const environments = probes.map((image) => {
   const map = new T.TextureLoader().load("data:image/jpeg;base64," + image);
   map.mapping = T.EquirectangularReflectionMapping;
@@ -84,6 +108,7 @@ for (const [name, hex] of Object.entries(palette)) {
     );
     map.colorSpace = T.SRGBColorSpace;
     map.wrapS = map.wrapT = T.RepeatWrapping;
+    map.anisotropy = 8;
     mat.map = map;
     if (relief[name]) {
       const surface = new T.TextureLoader().load(
@@ -110,12 +135,35 @@ for (const [name, hex] of Object.entries(palette)) {
     mat.roughness = 0.14;
     mat.emissive.set(0x856237);
   }
-  if (roughness[name] < 0.6 || name === "Bulb")
-    reflect(mat, ["Gold", "Glass", "Bulb", "Marble", "Wood"].includes(name));
+  // Glass shows the sky, which only its outside reflects noticeably.
+  if (name !== "Glass" && (roughness[name] < 0.6 || name === "Bulb"))
+    reflect(mat, ["Gold", "Bulb", "Marble", "Wood"].includes(name));
+  if (name === "Land") groundDetail(mat);
+  if (name === "Foliage" || name === "Clipped") mat.alphaTest = 0.4;
+  if (name === "Foliage") {
+    // Both sides of a spray share the light of the crown.
+    mat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <normal_fragment_begin>",
+        "float faceDirection=1.0;vec3 normal=normalize(vNormal);vec3 nonPerturbedNormal=normal;",
+      );
+    };
+  }
+  if (name === "Glass") {
+    // Seen from outside, the panes are dark against the unlit interior.
+    mat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <emissivemap_fragment>",
+        "$&\nif(gl_FrontFacing){totalEmissiveRadiance*=0.05;diffuseColor.rgb*=0.5;}",
+      );
+    };
+  }
   mat.name = name;
   materials[name] = mat;
 }
 const groups = {};
+const CROWN = new T.Vector3(0, 0, 4.2);
+const rounded = new T.Vector3();
 const lightMap = new T.TextureLoader().load("data:image/jpeg;base64," + atlas);
 lightMap.colorSpace = T.SRGBColorSpace;
 lightMap.channel = 1;
@@ -129,6 +177,16 @@ for (const [index, [name, verts, faces, uv, instances]] of parts.entries()) {
   if (instances) {
     const geometry = g.toNonIndexed();
     geometry.computeVertexNormals();
+    const { normal, position } = geometry.attributes;
+    for (let i = 0; i < normal.count; i++) {
+      // Grass blades take the light of the ground they grow from.
+      if (name === "Tuft") normal.setXYZ(i, 0, 0, 1);
+      // Leaf sprays take the light of the rounded crown.
+      if (name === "Foliage") {
+        rounded.fromBufferAttribute(position, i).sub(CROWN).normalize();
+        normal.setXYZ(i, ...rounded);
+      }
+    }
     const leaves = new T.InstancedMesh(
       geometry,
       materials[name],
@@ -153,7 +211,8 @@ for (const [index, [name, verts, faces, uv, instances]] of parts.entries()) {
       const mat = (materials[key] = materials[name].clone());
       if (mat.envMap) reflect(mat, true);
       mat.lightMap = lightMap;
-      mat.lightMapIntensity = Math.PI * 6;
+      // The atlas stores a sixth of the irradiance. Tone mapping takes back the rest.
+      mat.lightMapIntensity = Math.PI * 7.5;
       // Cycles supplies the entire diffuse term. Keep real-time specular highlights.
       mat.onBeforeCompile = (shader) => {
         shader.fragmentShader = shader.fragmentShader
@@ -170,32 +229,44 @@ for (const [index, [name, verts, faces, uv, instances]] of parts.entries()) {
     (groups[key] ??= []).push(mesh);
   } else (groups[name] ??= []).push(mesh);
 }
-let terrain;
+const terrain = [];
+const roofs = [];
 for (const [name, group] of Object.entries(groups)) {
   const mesh = new T.Mesh(mergeGeometries(group), materials[name]);
   mesh.geometry.computeVertexNormals();
-  if (name === "Land") terrain = mesh;
-  mesh.castShadow = !["Grass", "Land", "Tuft", "Bulb", "Light"].includes(name);
+  if (name === "Land" || name === "Horizon") terrain.push(mesh);
+  if (name.startsWith("Roof")) roofs.push(mesh);
+  mesh.castShadow = !["Grass", "Land", "Horizon", "Hills", "Turbine", "Tuft", "Bulb", "Light"].includes(name);
   mesh.receiveShadow = true;
   scene.add(mesh);
 }
-const sun = new T.DirectionalLight(0xffedd4, 2.9);
-sun.position.set(10, -5, 10);
+const sun = new T.DirectionalLight(0xffedd4, 3.3);
+sun.position.copy(SUN);
 sun.castShadow = true;
 Object.assign(sun.shadow.camera, {
-  left: -17,
-  right: 17,
-  top: 21,
-  bottom: -17,
-  far: 60,
+  left: -60,
+  right: 60,
+  top: 60,
+  bottom: -60,
+  near: -60,
+  far: 90,
 });
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(4096, 4096);
 sun.shadow.autoUpdate = false;
 sun.shadow.needsUpdate = true;
-sun.shadow.normalBias = 0.018;
+sun.shadow.normalBias = 0.03;
 const lamp = new T.PointLight(0xffe6c6, 4, 7);
 lamp.position.z = 2.7;
-scene.add(sun, lamp, new T.AmbientLight(0xfffaff, 1.05));
+scene.add(sun, lamp);
+const daylight = new T.PMREMGenerator(renderer);
+skyMap.onUpdate = () => {
+  skyMap.onUpdate = null;
+  const surroundings = new T.Scene();
+  surroundings.add(new T.Mesh(sky, dome.material));
+  scene.environment = daylight.fromScene(surroundings, 0, 1, 12000).texture;
+  scene.environmentIntensity = 1.25;
+  dirty = true;
+};
 let yaw = 0,
   pitch = 0.32,
   autoLook = true;
@@ -311,6 +382,7 @@ if (review) {
     if (fixed) return resume();
     if (selecting) return finish();
     selecting = true;
+    document.exitPointerLock();
     keys.clear();
     canvas.style.cursor = "crosshair";
     notice.hidden = false;
@@ -322,6 +394,11 @@ let drag;
 canvas.onpointerdown = (e) => {
   if (fixed) return;
   if (!selecting) {
+    // A click hands the mouse to the camera until Esc. Touch drags the scene.
+    if (e.pointerType === "mouse") {
+      canvas.requestPointerLock();
+      return;
+    }
     if (drag) return;
     drag = e;
     canvas.setPointerCapture(e.pointerId);
@@ -365,6 +442,7 @@ window.showCamera = ({ position, rotation, focal, size: [width, height] }) => {
   camera.updateProjectionMatrix();
   const scale = Math.min(innerWidth / width, innerHeight / height);
   renderer.setSize(width * scale, height * scale);
+  followSun();
   renderer.render(scene, camera);
 };
 if (review) {
@@ -404,15 +482,29 @@ T.DefaultLoadingManager.onLoad = () => {
 canvas.onlostpointercapture = (e) => {
   if (drag?.pointerId === e.pointerId) drag = null;
 };
+document.onpointerlockchange = () => {
+  keys.clear();
+  document.body.classList.toggle("steering", !!document.pointerLockElement);
+};
+document.onmousemove = (e) => {
+  if (!document.pointerLockElement) return;
+  autoLook = false;
+  yaw += e.movementX * 0.002;
+  pitch = T.MathUtils.clamp(pitch - e.movementY * 0.002, -1.54, 1.54);
+};
 canvas.onpointermove = (e) => {
   if (drag?.pointerId !== e.pointerId) return;
   autoLook = false;
-  const touch = e.pointerType === "touch";
-  const dx = touch ? drag.clientX - e.clientX : e.movementX;
-  const dy = touch ? drag.clientY - e.clientY : e.movementY;
+  // Turn by the angle a pixel covers, so the grabbed point stays under the cursor.
+  const angle =
+    (2 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))) / innerHeight;
+  yaw += ((drag.clientX - e.clientX) * angle) / Math.max(0.3, Math.cos(pitch));
+  pitch = T.MathUtils.clamp(
+    pitch + (e.clientY - drag.clientY) * angle,
+    -1.54,
+    1.54,
+  );
   drag = e;
-  yaw += dx * 0.004;
-  pitch = T.MathUtils.clamp(pitch - dy * 0.004, -1.54, 1.54);
 };
 for (const b of document.querySelectorAll("[data-key]")) {
   b.oncontextmenu = (e) => e.preventDefault();
@@ -432,12 +524,37 @@ function ground(x, y) {
   const origin = down.ray.origin;
   if (origin.x !== x || origin.y !== y) {
     origin.set(x, y, 100);
-    down.floor = down.intersectObject(terrain, false)[0].point.z + 0.14;
+    down.floor = down.intersectObjects(terrain, false)[0].point.z + 0.03;
   }
   return down.floor;
 }
+const up = new T.Raycaster(new T.Vector3(), new T.Vector3(0, 0, 1));
+function indoors(x, y) {
+  up.ray.origin.set(x, y, ground(x, y));
+  return up.intersectObjects(roofs, false).length > 0;
+}
+const way = stations.map(([x, y]) => new T.Vector3(x / 10, y / 10));
+const nearest = new T.Vector3();
+function besideStations(x, y) {
+  const point = new T.Vector3(x, y);
+  return way.slice(1).some((end, i) => {
+    new T.Line3(way[i], end).closestPointToPoint(point, true, nearest);
+    return nearest.distanceTo(point) < 10;
+  });
+}
+// The shadow map covers 60 m around the visitor and moves in steps of 30 m.
+function followSun() {
+  const x = Math.round(pos.x / 30) * 30,
+    y = Math.round(pos.y / 30) * 30;
+  if (sun.target.position.x === x && sun.target.position.y === y) return;
+  sun.target.position.set(x, y, ground(x, y));
+  sun.position.copy(sun.target.position).add(SUN);
+  sun.target.updateMatrixWorld();
+  sun.shadow.needsUpdate = true;
+}
 function allowed(x, y) {
-  if (Math.hypot(x, y) > 140) return false;
+  if (Math.hypot(x, y) > 140 && !besideStations(x, y)) return false;
+  if (Math.hypot(x, y) > 60 && indoors(x, y)) return false;
   const a = Math.abs(x),
     b = Math.abs(y);
   const radius = Math.max(a, b, (a + b) / Math.SQRT2);
@@ -449,6 +566,9 @@ function allowed(x, y) {
           Math.abs(y - cy / 10) < h / 20 + 0.2,
       ) &&
       !trees.some(([cx, cy]) => Math.hypot(x - cx / 10, y - cy / 10) < 0.5) &&
+      !stations.some(
+        ([cx, cy]) => Math.hypot(x - cx / 10, y - cy / 10) < 0.7,
+      ) &&
       !(Math.abs(x - 9.1) < 1.12 && Math.abs(b - 2.1) < 0.45) &&
       !(Math.abs(x - 10.8) < 0.8 && b < 0.8)
     );
@@ -475,7 +595,7 @@ renderer.setAnimationLoop((time) => {
     Number(keys.has("KeyA") || keys.has("ArrowLeft"));
   const speed =
     dt *
-    (walking ? 6 / Math.max(1, Math.hypot(f, r)) : pos.x > 6 ? 2.45 : 1.35);
+    (walking ? 6 / Math.max(1, Math.hypot(f, r)) : 2.45);
   if (autoLook) yaw = Math.atan2(-pos.y, Math.max(1, pos.x));
   const c = Math.cos(yaw),
     s = Math.sin(yaw);
@@ -486,7 +606,7 @@ renderer.setAnimationLoop((time) => {
     const vertical =
       Number(keys.has("Space")) -
       Number(keys.has("ShiftLeft") || keys.has("ShiftRight"));
-    if (Math.hypot(x, y) <= 140) {
+    if (Math.hypot(x, y) <= 230) {
       pos.x = x;
       pos.y = y;
     }
@@ -518,6 +638,7 @@ renderer.setAnimationLoop((time) => {
   }
   camera.lookAt(pos.x - c, pos.y + s, pos.z + Math.tan(pitch));
   camera.updateMatrix();
+  followSun();
   if (dirty || !rendered.equals(camera.matrix)) {
     renderer.render(scene, camera);
     rendered.copy(camera.matrix);

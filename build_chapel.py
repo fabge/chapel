@@ -151,7 +151,7 @@ def dome():
             yield rod(a, b, 0.48)
 
 
-def glazing(t, w, h, z, segments):
+def glazing(t, w, h, z, segments, levels):
     # Photo 31 at 545 x 820. Each rail anchors the center and both outer lead strips.
     rails = [(266, 680, 125, 1.8), (265, 524, 119, 1.6), (264, 383, 113, 1.3), (263, 256, 108, 1), (262, 138, 104, 0.8)]
     n, u, up = face_frame(t)
@@ -162,19 +162,23 @@ def glazing(t, w, h, z, segments):
         uv.append((px / 545, 1 - py / 820))
         return len(verts) - 1
 
-    levels = np.linspace(w - h, h - w, 5)
-    for row, (height, (cx, cy, r, skew)) in enumerate(zip(levels, rails, strict=True)):
-        for col, x in enumerate(np.linspace(-1, 1, 13)):
-            i = vertex(x * w, height, cx + x * (r + 12), cy - x * skew)
-            if row and col:
-                faces.extend([(i - 14, i - 13, i), (i - 14, i, i - 1)])
-    for sign, idx, rise in [(-1, 0, 133), (1, 4, 84)]:
+    # The small window has the first and last rows of the tall ones.
+    rows = [(0, 1), (3, 4)] if len(levels) == 3 else itertools.pairwise(range(5))
+    for pair, heights in zip(rows, itertools.pairwise(levels), strict=True):
+        for rail, height in zip(pair, heights, strict=True):
+            cx, cy, r, skew = rails[rail]
+            for col, x in enumerate(np.linspace(-1, 1, 13)):
+                i = vertex(x * w, height, cx + x * (r + 12), cy - x * skew)
+                if height == heights[1] and col:
+                    faces.extend([(i - 14, i - 13, i), (i - 14, i, i - 1)])
+    corner = np.arcsin((levels[-1] - h + w) / w)
+    for sign, idx, center, rise in [(-1, 0, 6, 133), (1, 4, len(verts) - 7, 84)]:
         cx, cy, r, skew = rails[idx]
-        center = 13 * idx + 6
         last = center + 6
         for a in np.linspace(0, np.pi, segments)[1:]:
-            x, y = np.cos(a), sign * np.sin(a)
-            i = vertex(x * w, levels[idx] + w * y, cx + x * r, cy - skew * x - rise * y)
+            b = corner + a * (1 - 2 * corner / np.pi)
+            y = h - w + w * np.sin(b)
+            i = vertex(w * np.cos(b), sign * y, cx + np.cos(a) * r, cy - skew * np.cos(a) - sign * rise * np.sin(a))
             faces.append((center, last, i) if sign > 0 else (center, i, last))
             last = i
     glass = trimesh.Trimesh(verts, faces, process=False)
@@ -184,8 +188,6 @@ def glazing(t, w, h, z, segments):
 
 def architecture(walk=False):
     wall = octagon([(45, 0), (45, 56)])
-    if walk:
-        wall = difference(wall, octagon([(39, -1), (39, 57)]))
     cuts = []
     for i, t in enumerate(ANGLES):
         if i == 4:
@@ -198,12 +200,12 @@ def architecture(walk=False):
         cuts.append(hole)
         n, u, up = face_frame(t)
         if walk:
-            yield "Glass", glazing(t, w, h, z, segments)
-            if i:
-                for dz in np.linspace(w - h, h - w, 5):
-                    center = 41 * n + (z + dz) * up
-                    yield "Iron", rod(center - w * u, center + w * u, 0.13)
-                yield "Iron", rod(41 * n + (z - h) * up, 41 * n + (z + h) * up, 0.13)
+            levels = np.linspace(w - h, h - w, 5) if i else np.array([-3.3, 0, 3.3])
+            yield "Glass", glazing(t, w, h, z, segments, levels)
+            for dz in levels:
+                center = 41 * n + (z + dz) * up
+                yield "Iron", rod(center - w * u, center + w * u, 0.13)
+            yield "Iron", rod(41 * n + (z - h) * up, 41 * n + (z + h) * up, 0.13)
             continue
         yield "Iron", rod(40 * n + (z - h) * up, 40 * n + (z + h) * up, 0.56)
         for dz in np.linspace(w - h, h - w, 4 if i else 2):
@@ -224,7 +226,13 @@ def architecture(walk=False):
     yield "Sandstone", box(45, 0, 51.8, 2, 4, 3.8)
     yield "Sandstone", box(46, 0, 51.8, 1, 2.8, 0.65)
     yield "Sandstone", box(46, 0, 51.8, 1, 0.65, 2.8)
-    yield "Stone", difference(wall, union([*cuts, door]))
+    if walk:
+        # The glass at 41 dm separates plaster reveals inside from stone reveals outside.
+        for name, inner, outer in [("Plaster", 39, 41), ("Stone", 41, 45)]:
+            shell = difference(octagon([(outer, 0), (outer, 56)]), octagon([(inner, -1), (inner, 57)]))
+            yield name, difference(shell, union([*cuts, door]))
+    else:
+        yield "Stone", difference(wall, union([*cuts, door]))
     yield (
         "Trim",
         difference(octagon([(46, -1), (46, 1), (45, 2)]), box(45, 0, 1, 6, 18, 6)),

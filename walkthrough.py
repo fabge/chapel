@@ -35,14 +35,21 @@ colors = {
     "Stone": "ffffff",
     "Glass": "ffffff",
 }
-textures = {"Stone": 35, "Glass": 31, "Land": "Land", "Corpus": "Corpus"}
+textures = {"Stone": 35, "Glass": 31, "Land": "Land", "Horizon": "Horizon", "Corpus": "Corpus", "Foliage": "Foliage", "Clipped": "Clipped", "Stations": "Stations", "Plinth": "Plinth"}
 colors.update(
     Bark="544235",
     Land="ffffff",
-    Facade="d6c9b0",
-    Slate="6d5448",
-    Canopy="3f5a26",
-    Sunleaf="6f8c3f",
+    Horizon="ffffff",
+    Frame="eeeeea",
+    Pane="2c353b",
+    Hills="5f7046",
+    Turbine="eceeee",
+    Cast="363636",
+    Plinth="ffffff",
+    Stations="ffffff",
+    Canopy="34491d",
+    Foliage="ffffff",
+    Clipped="ffffff",
     Tuft="829947",
     Shade="324619",
     Ivory="fff0c1",
@@ -51,6 +58,11 @@ colors.update(
     Lime="9cba48",
     Corpus="ffffff",
 )
+with np.load("landscape.npz") as site:
+    for k, rgb in enumerate(site["roof_colors"]):
+        colors[f"Roof {k}"] = bytes(np.clip(rgb, 0, 235).astype("uint8")).hex()
+for k, color in enumerate(["e9e3d3", "ddd0b4", "d6d6d0", "e4d3ab", "bfae94", "dcdfc6"]):
+    colors[f"Wall {k}"] = color
 parts = []
 bake()
 for surface in SCALES:
@@ -97,6 +109,10 @@ def add(name, m, uv=None):
     parts.append((name, m, uv, None))
 
 
+# Emission of the window glass on its front and back faces.
+GLOW = (0.02, 1.25)
+
+
 def panel(i, t, d, u, z, w, h):
     n, v, up = face_frame(t)
     center = d * n + u * v + z * up
@@ -112,11 +128,13 @@ def panel(i, t, d, u, z, w, h):
 
 
 for name, m in architecture(True):
-    if name == "Stone":
-        # Only the outer octagon has exposed stone. Recesses need UVs across the wall depth.
+    if name == "Plaster":
+        add(name, retriangulate(m))
+    elif name == "Stone":
         outward = (m.face_normals[:, :2] * m.triangles_center[:, :2]).sum(axis=1)
         exterior = np.isclose(outward, 45)
-        add("Plaster", retriangulate(m.submesh([~exterior], append=True)))
+        # The joint between the two wall shells stays hidden.
+        add("Trim", m.submesh([~exterior & ~np.isclose(outward, -41)], append=True))
         m = m.submesh([exterior], append=True)
         m.unmerge_vertices()
         nx, ny = m.vertex_normals[:, :2].T
@@ -235,13 +253,16 @@ for s in [-1, 1]:
             add("Wood", chamfered(x, s * y, 5.6, 5, 0.65, 7))
 courtyard(add)
 for name, geometry, instances in [*vegetation(), turf()]:
-    uv = project(geometry, SCALES[name]) if name in SCALES else None
+    if name in ("Foliage", "Clipped"):
+        uv = geometry.visual.uv
+    else:
+        uv = project(geometry, SCALES[name]) if name in SCALES else None
     parts.append((name, geometry, uv, instances))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 materials = {}
-images = {}
+images = {name: encode(f"textures/{name}.jpg") for name in ["Kinds", "Ground", "Sky"]}
 for name, color in colors.items():
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
@@ -252,14 +273,23 @@ for name, color in colors.items():
     shader.inputs["Roughness"].default_value = ROUGHNESS.get(name, 0.75)
     if name in textures:
         path = Path(f"textures/{textures[name]}.jpg")
+        if name in ("Foliage", "Clipped"):
+            path = path.with_suffix(".png")
         images[name] = encode(path)
         tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
         tex.image = bpy.data.images.load(str(path.resolve()))
         tex.image.pack()
         mat.node_tree.links.new(tex.outputs[0], shader.inputs["Base Color"])
+        if path.suffix == ".png":
+            mat.node_tree.links.new(tex.outputs[1], shader.inputs["Alpha"])
         if name == "Glass":
             mat.node_tree.links.new(tex.outputs[0], shader.inputs["Emission Color"])
-            shader.inputs["Emission Strength"].default_value = 1.25
+            # Seen from outside, the panes are dark against the unlit interior.
+            facing = mat.node_tree.nodes.new("ShaderNodeNewGeometry")
+            glow = mat.node_tree.nodes.new("ShaderNodeMapRange")
+            glow.inputs["To Min"].default_value, glow.inputs["To Max"].default_value = GLOW
+            mat.node_tree.links.new(facing.outputs["Backfacing"], glow.inputs["Value"])
+            mat.node_tree.links.new(glow.outputs[0], shader.inputs["Emission Strength"])
             shader.inputs["Transmission Weight"].default_value = 0.24
             transparent = mat.node_tree.nodes.new("ShaderNodeBsdfTransparent")
             mat.node_tree.links.new(tex.outputs[0], transparent.inputs[0])
@@ -269,6 +299,35 @@ for name, color in colors.items():
             mat.node_tree.links.new(shader.outputs[0], mix.inputs[1])
             mat.node_tree.links.new(transparent.outputs[0], mix.inputs[2])
             mat.node_tree.links.new(mix.outputs[0], mat.node_tree.nodes["Material Output"].inputs[0])
+    if name == "Land":
+        links = mat.node_tree.links
+        nodes = mat.node_tree.nodes
+        kinds, detail = nodes.new("ShaderNodeTexImage"), nodes.new("ShaderNodeTexImage")
+        for node, file in [(kinds, "Kinds"), (detail, "Ground")]:
+            node.image = bpy.data.images.load(str(Path(f"textures/{file}.jpg").resolve()))
+            node.image.colorspace_settings.name = "Non-Color"
+            node.image.pack()
+        coordinates, tiling = nodes.new("ShaderNodeTexCoord"), nodes.new("ShaderNodeMapping")
+        tiling.inputs["Scale"].default_value = (150, 150, 1)
+        links.new(coordinates.outputs["UV"], tiling.inputs[0])
+        links.new(tiling.outputs[0], detail.inputs[0])
+        kind, grain = nodes.new("ShaderNodeSeparateColor"), nodes.new("ShaderNodeSeparateColor")
+        links.new(kinds.outputs[0], kind.inputs[0])
+        links.new(detail.outputs[0], grain.inputs[0])
+        blend = grain.outputs[2]
+        for channel in (1, 0):
+            step = nodes.new("ShaderNodeMix")
+            links.new(kind.outputs[channel], step.inputs[0])
+            links.new(blend, step.inputs[2])
+            links.new(grain.outputs[channel], step.inputs[3])
+            blend = step.outputs[0]
+        gain, tint = nodes.new("ShaderNodeMath"), nodes.new("ShaderNodeVectorMath")
+        gain.operation, tint.operation = "MULTIPLY", "SCALE"
+        gain.inputs[1].default_value = 2
+        links.new(blend, gain.inputs[0])
+        links.new(tex.outputs[0], tint.inputs[0])
+        links.new(gain.outputs[0], tint.inputs["Scale"])
+        links.new(tint.outputs[0], shader.inputs["Base Color"])
     if name in RELIEF:
         path = Path(f"textures/{name}-surface.jpg")
         images[name + "Surface"] = encode(path)
@@ -284,7 +343,7 @@ for name, color in colors.items():
         mat.node_tree.links.new(channels.outputs[0], bump.inputs["Height"])
         mat.node_tree.links.new(channels.outputs[1], shader.inputs["Roughness"])
         mat.node_tree.links.new(bump.outputs[0], shader.inputs["Normal"])
-    if name in ("Leaf", "Lime", "Shade", "Tuft", "Ivory", "Rose", "Canopy", "Sunleaf"):
+    if name in ("Leaf", "Lime", "Shade", "Tuft", "Ivory", "Rose", "Canopy"):
         translucent = mat.node_tree.nodes.new("ShaderNodeBsdfTranslucent")
         translucent.inputs[0].default_value = rgb
         mix = mat.node_tree.nodes.new("ShaderNodeMixShader")
@@ -322,24 +381,29 @@ for name, m, uv, instances in parts:
         scene.collection.objects.link(obj)
     mesh.materials.append(materials[name])
     data.append([name, verts, faces, uv, instances])
+with np.load("landscape.npz") as site:
+    trunks = [(10 * x, 10 * y) for x, y in site["near_trees"][:, :2].astype(float).round(1) if np.hypot(x, y) < 230]
+    stations = (10 * site["stations"][:, :2]).round().tolist()
 Path("scene.json").write_text(
-    json.dumps([colors, images, data, TREES, HEDGES, ROUGHNESS, RELIEF], separators=(",", ":")),
+    json.dumps([colors, images, data, TREES + trunks, stations, HEDGES, ROUGHNESS, RELIEF], separators=(",", ":")),
 )
 scene.world = bpy.data.worlds.new("Daylight")
 scene.world.use_nodes = True
-nodes = scene.world.node_tree.nodes
-sky = nodes.new("ShaderNodeTexSky")
-sky.sky_type = "NISHITA"
-sky.sun_elevation = np.deg2rad(40)
-sky.sun_rotation = np.deg2rad(32)
-sky.sun_disc = False
-background = nodes.get("Background")
-background.inputs["Strength"].default_value = 0.32
-scene.world.node_tree.links.new(sky.outputs[0], background.inputs[0])
-bpy.ops.object.light_add(type="SUN", location=(10, -5, 10))
+nodes, links = scene.world.node_tree.nodes, scene.world.node_tree.links
+sky = nodes.new("ShaderNodeTexEnvironment")
+sky.image = bpy.data.images.load(str(Path("textures/Sky.jpg").resolve()))
+sky.image.pack()
+turn, view = nodes.new("ShaderNodeMapping"), nodes.new("ShaderNodeTexCoord")
+# Turn the photographed sun, 60% across the panorama, to the sun lamp.
+turn.inputs["Rotation"].default_value[2] = 0.8 * np.pi - np.arctan2(-5, 10)
+links.new(view.outputs["Generated"], turn.inputs[0])
+links.new(turn.outputs[0], sky.inputs[0])
+links.new(sky.outputs[0], nodes["Background"].inputs[0])
+nodes["Background"].inputs["Strength"].default_value = 1.1
+bpy.ops.object.light_add(type="SUN", location=(10, -5, 12))
 sun = bpy.context.object
 sun.rotation_euler = (-sun.location).to_track_quat("-Z", "Y").to_euler()
-sun.data.energy = 5
+sun.data.energy = 4.2
 sun.data.angle = 0.025
 bpy.ops.object.light_add(type="POINT", location=(0, 0, 2.85))
 lamp = bpy.context.object.data
@@ -375,6 +439,7 @@ bpy.ops.object.camera_add()
 cam = scene.camera = bpy.context.object
 cam.data.lens = 22
 cam.data.clip_start = 0.025
+cam.data.clip_end = 12000
 for frame, pos, target in [
     (1, (23, -2.6, 1.65), (0, 0, 8.15)),
     (114, (14.8, -1.25, 1.65), (0, 0, 4.35)),
@@ -405,7 +470,7 @@ for screen in bpy.data.screens:
             area.spaces.active.region_3d.view_perspective = "CAMERA"
             area.spaces.active.overlay.show_overlays = False
 bpy.data.texts.new("Landscape credits").write(
-    "Geobasisdaten © Landesamt für Geoinformation und Landentwicklung Baden-Württemberg (LGL), https://opengeodata.lgl-bw.de/ · https://www.govdata.de/dl-de/by-2-0 · DOP20, DGM1 and LoD2 cropped, resampled and adapted to the scene.",
+    "Geobasisdaten © Landesamt für Geoinformation und Landentwicklung Baden-Württemberg (LGL), https://opengeodata.lgl-bw.de/ · https://www.govdata.de/dl-de/by-2-0 · DOP20, DGM1, DOM1 and LoD2 cropped, resampled and adapted to the scene.",
 )
 scene.frame_set(1)
 bpy.context.preferences.filepaths.save_version = 0

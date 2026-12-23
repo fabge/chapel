@@ -22,7 +22,7 @@ cam.animation_data_clear()
 cam.rotation_mode = "QUATERNION"
 cam.data.sensor_fit = "HORIZONTAL"
 scene.cycles.samples = 6
-FOLIAGE = {"Leaf", "Lime", "Shade", "Canopy", "Sunleaf", "Ivory", "Rose", "Bark", "Hedge", "Tuft"}
+FOLIAGE = {"Leaf", "Lime", "Shade", "Canopy", "Foliage", "Clipped", "Ivory", "Rose", "Bark", "Hedge", "Tuft"}
 
 
 def building_mask(step=4):

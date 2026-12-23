@@ -63,13 +63,20 @@ try {
   const panned = await frame();
   assert.ok(!panned.equals(initial), "A swipe should pan");
   await page.click("#aisle");
-  await page.mouse.move(640, 360);
-  await page.mouse.down();
-  await page.mouse.move(540, 300);
-  await page.mouse.up();
+  await page.mouse.click(640, 360);
+  await page.waitForFunction(() => document.pointerLockElement);
+  await page.mouse.move(740, 360);
   assert.ok(
-    panned.equals(await frame()),
-    "Touch and mouse drags should pan in opposite directions",
+    !initial.equals(await frame()),
+    "The locked mouse should turn the view without a button",
+  );
+  await page.evaluate(() => document.exitPointerLock());
+  await page.waitForFunction(() => !document.pointerLockElement);
+  const released = await frame();
+  await page.mouse.move(540, 300);
+  assert.ok(
+    released.equals(await frame()),
+    "The free mouse should leave the view alone",
   );
   await page.click("#aisle");
   await page.evaluate(() => new Promise(requestAnimationFrame));

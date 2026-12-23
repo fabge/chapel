@@ -19,7 +19,7 @@ def attach_slivers(mesh):
     bm = bmesh.new()
     bm.from_mesh(mesh)
     layer = bm.loops.layers.uv["Lighting"]
-    pending = {f for f in bm.faces if 2 * f.calc_area() < 0.06 * max(e.calc_length() for e in f.edges)}
+    pending = {f for f in bm.faces if 2 * f.calc_area() < 0.15 * max(e.calc_length() for e in f.edges)}
     while pending:
         attached = set()
         for face in pending:
@@ -97,10 +97,17 @@ bpy.ops.mesh.select_all(action="SELECT")
 bpy.ops.mesh.remove_doubles(threshold=0.00001)
 bpy.ops.uv.smart_project(island_margin=0.001, margin_method="FRACTION")
 bpy.ops.object.mode_set(mode="OBJECT")
-uvs = {}
-for i, obj in objects:
+for _, obj in objects:
     if obj.active_material.name == "Plaster":
         attach_slivers(obj.data)
+# Other islands may occupy the gaps that the attached triangles return to.
+bpy.ops.object.mode_set(mode="EDIT")
+bpy.ops.mesh.select_all(action="SELECT")
+bpy.ops.uv.select_all(action="SELECT")
+bpy.ops.uv.pack_islands(margin=0.001, margin_method="FRACTION")
+bpy.ops.object.mode_set(mode="OBJECT")
+uvs = {}
+for i, obj in objects:
     coords = np.empty((len(obj.data.loops), 2), dtype="f")
     obj.data.uv_layers["Lighting"].data.foreach_get("uv", coords.ravel())
     indices = np.empty(len(coords), dtype=np.int32)
@@ -120,5 +127,5 @@ rgb[:] = np.clip(rgb / 6, 0, 1)
 rgb[:] = np.where(rgb <= 0.0031308, 12.92 * rgb, 1.055 * rgb ** (1 / 2.4) - 0.055)
 stream = io.BytesIO()
 Image.fromarray((rgb[::-1] * 255).astype("uint8")).save(stream, format="JPEG", quality=96, subsampling=0)
-data[7:] = [base64.b64encode(stream.getvalue()).decode(), uvs, probes]
+data[8:] = [base64.b64encode(stream.getvalue()).decode(), uvs, probes]
 source.write_text(json.dumps(data, separators=(",", ":")))
