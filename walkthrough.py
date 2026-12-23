@@ -1,13 +1,16 @@
 """Generate the Blender scene and browser geometry from the same model."""
 
 import base64
+import io
 import json
 from pathlib import Path
 
 import bpy
 import numpy as np
+import shapely
 import trimesh
 from mathutils import Vector
+from PIL import Image
 
 from build_chapel import ANGLES, P, architecture, box, face_frame, octagon, rod, solid
 from grounds import HEDGES, TREES, courtyard, turf, vegetation
@@ -22,8 +25,6 @@ colors = {
     "Iron": "282425",
     "Wood": "60361e",
     "Grass": "708645",
-    "Leaf": "466934",
-    "Lime": "89a749",
     "Path": "ab8871",
     "Plaster": "f5e6ca",
     "Blue": "4974a2",
@@ -34,14 +35,14 @@ colors = {
     "Stone": "ffffff",
     "Glass": "ffffff",
 }
-textures = {"Stone": 35, "Glass": 31, "Land": "Land"}
+textures = {"Stone": 35, "Glass": 31, "Land": "Land", "Corpus": "Corpus"}
 colors.update(
     Bark="544235",
     Land="ffffff",
     Facade="d6c9b0",
     Slate="6d5448",
-    Canopy="364c22",
-    Sunleaf="698340",
+    Canopy="3f5a26",
+    Sunleaf="6f8c3f",
     Tuft="829947",
     Shade="324619",
     Ivory="fff0c1",
@@ -50,18 +51,12 @@ colors.update(
     Lime="9cba48",
     Corpus="ffffff",
 )
-textures["Corpus"] = 37
 parts = []
 bake()
 for surface in SCALES:
     colors[surface] = "ffffff"
     textures[surface] = surface
 colors.update(Bulb="fdf5db", Groove="697583")
-crops = {
-    "Lace": (0.15, 0.866, 0.85, 0.996),
-    "Carving": (0.22, 0.534, 0.68, 0.682),
-    "Crucifix": (0.393, 0.201, 0.524, 0.456),
-}
 
 
 def chamfered(x, y, z, a, b, c, edge=0.065):
@@ -69,6 +64,31 @@ def chamfered(x, y, z, a, b, c, edge=0.065):
     corners = np.array([[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)])
     points = corners[:, None, :] * (extent - edge + np.eye(3) * edge)
     return trimesh.convex.convex_hull(points.reshape(-1, 3)).apply_translation([x, y, z])
+
+
+def encode(path):
+    stream = io.BytesIO()
+    Image.open(path).save(stream, format="WEBP", quality=84, method=6)
+    return base64.b64encode(stream.getvalue()).decode()
+
+
+def retriangulate(m):
+    """Replace the boolean's sliver fans, which are too thin to receive light map texels."""
+    triangles = []
+    single = np.ones(len(m.faces), dtype=bool)
+    for facet, normal, origin in zip(m.facets, m.facets_normal, m.facets_origin, strict=True):
+        single[facet] = False
+        to_plane = trimesh.geometry.plane_transform(origin, normal)
+        flat = trimesh.transform_points(m.triangles[facet].reshape(-1, 3), to_plane)[:, :2]
+        outline = shapely.union_all(shapely.polygons(flat.reshape(-1, 3, 2)), grid_size=1e-6)
+        for t in shapely.constrained_delaunay_triangles(outline).geoms:
+            corners = np.c_[shapely.get_coordinates(shapely.orient_polygons(t))[:3], np.zeros(3)]
+            triangles.append(trimesh.transform_points(corners, np.linalg.inv(to_plane)))
+    # Match the export precision so that coincident corners collapse here.
+    points = np.concatenate([m.triangles[single], triangles]).reshape(-1, 3).round(3)
+    flat = trimesh.Trimesh(points, np.arange(len(points)).reshape(-1, 3))
+    flat.update_faces(flat.nondegenerate_faces())
+    return flat
 
 
 def add(name, m, uv=None):
@@ -82,13 +102,12 @@ def panel(i, t, d, u, z, w, h):
     center = d * n + u * v + z * up
     name = f"Painting {i}"
     colors[name] = "ffffff"
-    textures[name] = 18 if i in crops else i
-    left, top, right, bottom = crops.get(i, (0, 0, 1, 1))
+    textures[name] = i
     points = [center + a * w * v / 2 + b * h * up / 2 for a, b in [(1, -1), (-1, -1), (-1, 1), (1, 1)]]
     add(
         name,
         trimesh.Trimesh(points, [[0, 1, 2], [0, 2, 3]], process=False),
-        [[left, 1 - bottom], [right, 1 - bottom], [right, 1 - top], [left, 1 - top]],
+        [[0, 0], [1, 0], [1, 1], [0, 1]],
     )
 
 
@@ -97,7 +116,7 @@ for name, m in architecture(True):
         # Only the outer octagon has exposed stone. Recesses need UVs across the wall depth.
         outward = (m.face_normals[:, :2] * m.triangles_center[:, :2]).sum(axis=1)
         exterior = np.isclose(outward, 45)
-        add("Plaster", m.submesh([~exterior], append=True))
+        add("Plaster", retriangulate(m.submesh([~exterior], append=True)))
         m = m.submesh([exterior], append=True)
         m.unmerge_vertices()
         nx, ny = m.vertex_normals[:, :2].T
@@ -233,7 +252,7 @@ for name, color in colors.items():
     shader.inputs["Roughness"].default_value = ROUGHNESS.get(name, 0.75)
     if name in textures:
         path = Path(f"textures/{textures[name]}.jpg")
-        images[name] = base64.b64encode(path.read_bytes()).decode()
+        images[name] = encode(path)
         tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
         tex.image = bpy.data.images.load(str(path.resolve()))
         tex.image.pack()
@@ -252,7 +271,7 @@ for name, color in colors.items():
             mat.node_tree.links.new(mix.outputs[0], mat.node_tree.nodes["Material Output"].inputs[0])
     if name in RELIEF:
         path = Path(f"textures/{name}-surface.jpg")
-        images[name + "Surface"] = base64.b64encode(path.read_bytes()).decode()
+        images[name + "Surface"] = encode(path)
         surface = mat.node_tree.nodes.new("ShaderNodeTexImage")
         surface.image = bpy.data.images.load(str(path.resolve()))
         surface.image.colorspace_settings.name = "Non-Color"
@@ -269,7 +288,7 @@ for name, color in colors.items():
         translucent = mat.node_tree.nodes.new("ShaderNodeBsdfTranslucent")
         translucent.inputs[0].default_value = rgb
         mix = mat.node_tree.nodes.new("ShaderNodeMixShader")
-        mix.inputs[0].default_value = 0.34
+        mix.inputs[0].default_value = 0.5
         mat.node_tree.links.new(shader.outputs[0], mix.inputs[1])
         mat.node_tree.links.new(translucent.outputs[0], mix.inputs[2])
         mat.node_tree.links.new(mix.outputs[0], mat.node_tree.nodes["Material Output"].inputs[0])
@@ -285,13 +304,13 @@ for name, color in colors.items():
     materials[name] = mat
 data = []
 for name, m, uv, instances in parts:
-    verts = (m.vertices / 10).round(5).tolist()
+    verts = (m.vertices / 10).round(4).tolist()
     faces = m.faces.tolist()
     mesh = bpy.data.meshes.new(name)
     mesh["part"] = len(data)
     mesh.from_pydata(verts, [], faces)
     if uv is not None:
-        uv = np.asarray(uv).round(5).tolist()
+        uv = np.asarray(uv).round(4).tolist()
         layer = mesh.uv_layers.new()
         for loop in mesh.loops:
             layer.data[loop.index].uv = uv[loop.vertex_index]
@@ -315,7 +334,7 @@ sky.sun_elevation = np.deg2rad(40)
 sky.sun_rotation = np.deg2rad(32)
 sky.sun_disc = False
 background = nodes.get("Background")
-background.inputs["Strength"].default_value = 0.18
+background.inputs["Strength"].default_value = 0.32
 scene.world.node_tree.links.new(sky.outputs[0], background.inputs[0])
 bpy.ops.object.light_add(type="SUN", location=(10, -5, 10))
 sun = bpy.context.object

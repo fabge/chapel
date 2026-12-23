@@ -4,13 +4,13 @@ Open [Walk.html](Walk.html) in a modern browser with WebGL 2 and [gzip stream de
 
 Choose **Fly** or press **F** for an aerial view. Drag to look, use **WASD** or the arrows to move horizontally and hold **Space** to rise or **Shift** to descend. Touch controls include **Rise** and **Lower**. Flight passes through buildings and trees. The height display measures clearance above the terrain. Exploration extends 140 m from the chapel. Press **Esc**, **F** or **Walk** to return to the saved walking view.
 
-[Blender scene](chapel.blend) · [Approach](approach.png) · [Forecourt](forecourt.png) · [Rear garden](grounds.png) · [Interior](interior.png) · [Chandelier](fixture.png) · [Print model](chapel.stl) · [Photo comparison](compare.png)
+[Blender scene](chapel.blend) · [Approach](approach.png) · [Forecourt](forecourt.png) · [Rear garden](grounds.png) · [Interior](interior.png) · [Chandelier](fixture.png) · [Print model](chapel.stl)
 
 In Blender 4.5, press Space to play the camera path at 24 fps. Use rendered shading to see the packed artwork and lighting. The browser shares the geometry and uses real-time lighting with simplified collision boundaries.
 
 ## Publishing
 
-`make publish` publishes the local Walk.html as index.html on the dedicated GitHub Pages branch alongside its CNAME, favicon and Safari home screen icon. Run `python icons.py` to regenerate the icons from chapel.blend. The [public walkthrough](https://gerchsheim.fabiangeiger.com/) has walking controls. Review is available when you open Walk.html locally. Commits on main do not deploy.
+`make publish` runs `make test`, which checks the walkthrough's controls in headless Chrome, and publishes the local Walk.html as index.html on the dedicated GitHub Pages branch alongside its CNAME, favicon and Safari home screen icon. Run `python icons.py` to regenerate the icons from chapel.blend. The [public walkthrough](https://gerchsheim.fabiangeiger.com/) has walking controls. Review is available when you open Walk.html locally. Commits on main do not deploy.
 
 ## Review
 
@@ -18,13 +18,13 @@ Press **R** or choose **Review** in Walk.html, click a detail and enter a note. 
 
 Run `make evaluate` with Chrome installed and open `review/index.html`. The dashboard compares the built Walk.html and chapel.blend with photos 26, 32, 16 and 19. Select a detail or drag across the image to split the view. Set `CHAPEL_PHOTOS` to override the default collection in `~/Downloads/Stationsweg, Kapelle Gerchsheim`. The report and original photo previews stay local.
 
-`make accept` records the current captures as the local baseline for subsequent evaluations with matching cameras. Camera RMS measures the fit to manually chosen landmarks in pixels at the preview resolution. The RGB and edge scores are mean absolute full-frame differences on a 0–255 scale. Lighting, framing, open doors and vegetation affect these scores. Frame timing is a short sampling of headless Chrome.
+`make accept` records the current captures as the local baseline for subsequent evaluations with matching cameras. Camera RMS measures the fit to manually chosen landmarks in pixels at the preview resolution. The RGB and edge scores are mean absolute differences on a 0–255 scale over the chapel and cross. Lighting, framing, open doors and foliage in front of the building affect these scores. Frame timing is a short sampling of headless Chrome.
 
 ## Reconstruction
 
-Drawings 3 and 4 in the supplied Gerchsheim collection show a 9 m span across flats, 60 cm masonry, six tall windows and a solid altar wall. The portal and roof follow the built chapel in photos 24, 32–35 and the [side view](photos/04_side_daylight_BEST.png). Photos 20, 26, 32 and 37 place the cross on the centerline of the paved path between the benches. The two trees flank the cross just inside the front hedge. Their positions and the distances to the hedge are estimated from the photos. The figure on the cross is a shallow relief textured from photo 37. The [municipal history](https://www.grossrinderfeld.de/gemeinde-und-teilorte/geschichte-und-teilorte/gerchsheim) describes the building and dedication.
+Drawings 3 and 4 in the supplied Gerchsheim collection show a 9 m span across flats, 60 cm masonry, six tall windows and a solid altar wall. The portal and roof follow the built chapel in photos 24, 32–35. Photos 20, 26, 32 and 37 place the cross on the centerline of the paved path between the benches. The two trees flank the cross just inside the front hedge. Their positions and the distances to the hedge are estimated from the photos. The figure on the cross is a shallow relief textured from photo 37. The [municipal history](https://www.grossrinderfeld.de/gemeinde-und-teilorte/geschichte-und-teilorte/gerchsheim) describes the building and dedication.
 
-The numbered JPEGs in `textures/` are crops or reductions of the corresponding supplied photographs of saints, memorial tablets, the Marian painting, glass, altar details and masonry. Photos 16 and 19 guide the chandelier and ceiling geometry. The [parish account](https://www.kath-grossrinderfeld.de/kirchen-und-kapellen/gerchsheim-kapelle-maria-koenigin-des-friedens/) identifies the four saints and describes the altar painting. The [municipal Hohenberg plan](https://www.grossrinderfeld.de/fileadmin/Dateien/%C3%96ffentliche_Bekanntmachungen_2024/2024-08-21_BP-Hohenberg-Entwurf-Textliche_Festsetzungen_und_Begr%C3%BCndung.PDF#page=43) gives geographic context for the fields west of the chapel. The named surface maps are generated by `surfaces.py`. They are embedded in both walkthrough files. Check permission before redistributing the imagery.
+The numbered JPEGs, `Corpus.jpg`, `Lace.jpg`, `Carving.jpg` and `Crucifix.jpg` in `textures/` are crops or reductions of the corresponding supplied photographs of saints, memorial tablets, the Marian painting, glass, altar details and masonry. Photos 16 and 19 guide the chandelier and ceiling geometry. The [parish account](https://www.kath-grossrinderfeld.de/kirchen-und-kapellen/gerchsheim-kapelle-maria-koenigin-des-friedens/) identifies the four saints and describes the altar painting. The [municipal Hohenberg plan](https://www.grossrinderfeld.de/fileadmin/Dateien/%C3%96ffentliche_Bekanntmachungen_2024/2024-08-21_BP-Hohenberg-Entwurf-Textliche_Festsetzungen_und_Begr%C3%BCndung.PDF#page=43) gives geographic context for the fields west of the chapel. The named surface maps are generated by `surfaces.py`. They are embedded in both walkthrough files. Check permission before redistributing the imagery.
 
 ## Printing
 
@@ -40,7 +40,7 @@ Cycles renders the daylight, window transmission and warm altar lighting. The br
 
 ## Rebuild
 
-Use Python 3.11 for Blender 4.5 and Node 22 for the offline viewer. For the STL and print previews alone, install `requirements.txt` and run the first three Python scripts.
+Use Python 3.11 for Blender 4.5 and Node 22 for the offline viewer. For the STL and print previews alone, install `requirements.txt` and run the first two Python scripts.
 
 ```sh
 uv venv --python 3.11
@@ -48,7 +48,6 @@ source .venv/bin/activate
 uv pip install -r requirements-blender.txt
 python build_chapel.py
 python preview.py
-python compare.py 6 -67
 npm ci
 make scene
 make evaluate

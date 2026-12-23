@@ -57,7 +57,7 @@ def relief():
         ab, bc, ca = (a + b) / 2, (b + c) / 2, (c + a) / 2
         base = np.stack([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca], axis=1).reshape(-1, 2)
     depth = shapely.distance(polygon.boundary, shapely.points(base))
-    uv = np.c_[base[:, 0] / 326, 1 - base[:, 1] / 490]
+    uv = np.c_[(base[:, 0] - 112) / 90, 1 - (base[:, 1] - 140) / 145]
     verts = np.c_[109.41 + 0.48 * np.sqrt(depth), (base[:, 0] - 158) * 0.143, (344 - base[:, 1]) * 0.143]
     mesh = trimesh.Trimesh(verts, np.arange(len(base)).reshape(-1, 3), process=False)
     mesh.fix_normals()
@@ -101,6 +101,13 @@ def courtyard(add):
                 add("Iron", ring.apply_translation([x, s * 20.5, z]))
     for x, y, width, length in HEDGES:
         add("Hedge", box(x, y, 5.3, width, length, 10.6))
+
+
+def folded(base, middle, across, tip):
+    """Leaves of two triangles, creased along the midrib."""
+    verts = np.stack([base, middle + across, middle - across, tip], axis=1).reshape(-1, 3)
+    faces = 4 * np.arange(len(base))[:, None, None] + np.array([[0, 3, 1], [0, 2, 3]])
+    return trimesh.Trimesh(verts, faces.reshape(-1, 3), process=False)
 
 
 def vegetation():
@@ -171,24 +178,25 @@ def vegetation():
     grove[:, 3] *= 0.25
     grove = np.insert(grove, 3, rng.uniform(0, 6.28, len(grove)), axis=1)
     yield "Bark", solid([(2.3, 0), (1.2, 45)], 8), grove.tolist()
-    for name in ["Canopy", "Sunleaf"]:
-        crowns = []
-        for _ in range(19):
-            crown = trimesh.creation.icosphere(1, rng.uniform(11, 19))
-            crown.vertices *= rng.uniform(0.84, 1.15, (len(crown.vertices), 1))
-            delta = rng.normal(size=3)
-            crown.apply_translation([0, 0, 49] + delta / np.linalg.norm(delta) * rng.uniform(9, 24))
-            crowns.append(crown)
-            # Break up the silhouette with sprays extending beyond the shaded core.
-            tips = crown.vertices + crown.vertex_normals * 3
-            tangent = rng.normal(size=tips.shape) * 1.65
-            sprays = np.stack(
-                [crown.vertices - tangent, tips + tangent, tips - tangent, crown.vertices + tangent],
-                axis=1,
-            )
-            faces = np.arange(len(tips))[:, None, None] * 4 + np.array([[0, 1, 2], [0, 3, 1]])
-            crowns.append(trimesh.Trimesh(sprays.reshape(-1, 3), faces.reshape(-1, 3), process=False))
-        yield name, trimesh.util.concatenate(crowns), grove.tolist()
+    directions = rng.normal(size=(24, 3))
+    directions /= np.linalg.norm(directions, axis=1)[:, None]
+    centers = [0, 0, 49] + directions * rng.uniform(10, 24, (24, 1))
+    radii = rng.uniform(11, 18, 24)
+    core = [trimesh.creation.icosphere(1, 0.68 * r).apply_translation(c) for c, r in zip(centers, radii, strict=True)]
+    for name, count, cores in [("Canopy", 7000, core), ("Sunleaf", 7000, [])]:
+        lobe = rng.integers(24, size=count)
+        normal = rng.normal(size=(count, 3))
+        normal /= np.linalg.norm(normal, axis=1)[:, None]
+        base = centers[lobe] + normal * (radii[lobe] * rng.uniform(0.7, 1.08, count))[:, None]
+        # Leaves buried in a neighbouring lobe are never seen.
+        buried = np.linalg.norm(base[:, None] - centers, axis=2) < 0.8 * radii
+        base, normal = base[~buried.any(axis=1)], normal[~buried.any(axis=1)]
+        along = np.cross(normal, rng.normal(size=normal.shape))
+        along /= np.linalg.norm(along, axis=1)[:, None]
+        across = np.cross(normal, along)
+        along = (along + 0.45 * normal) * rng.uniform(2.4, 3.8, (len(base), 1))
+        middle = base + 0.45 * along + 0.35 * normal
+        yield name, trimesh.util.concatenate([*cores, folded(base, middle, across, base + along)]), grove.tolist()
 
     for name in ["Leaf", "Lime", "Shade"]:
         verts = []
@@ -201,12 +209,10 @@ def vegetation():
                 t = k * 1.257
                 d = np.array([np.cos(t), np.sin(t), rng.uniform(-0.95, 0.36)])
                 w = np.cross(up, d) * rng.uniform(0.32, 0.54)
-                mid = start + d * 1.05
                 i = len(verts)
-                verts.extend([start, mid + w, mid + up * 0.16, mid - w, start + 1.86 * d - up * 0.36])
-                faces.extend(
-                    [[i, i + 2, i + 1], [i, i + 3, i + 2], [i + 1, i + 2, i + 4], [i + 2, i + 3, i + 4]],
-                )
+                mid = start + d * 1.05 + up * 0.16
+                verts.extend([start, mid + w, mid - w, start + 1.86 * d - up * 0.36])
+                faces.extend([[i, i + 3, i + 1], [i, i + 2, i + 3]])
         positions = [*clusters, *hedge[::2]]
         yield name, trimesh.Trimesh(verts, faces, process=False), positions
 

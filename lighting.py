@@ -6,10 +6,43 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import bpy
+# bmesh only exists once bpy has loaded.
+import bpy  # isort: skip
+import bmesh
 import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter
+
+
+def attach_slivers(mesh):
+    """Unwrap thin wall triangles with their coplanar neighbours, since alone they cover no texels."""
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    layer = bm.loops.layers.uv["Lighting"]
+    pending = {f for f in bm.faces if 2 * f.calc_area() < 0.06 * max(e.calc_length() for e in f.edges)}
+    while pending:
+        attached = set()
+        for face in pending:
+            for loop in face.loops:
+                other = next((x for x in loop.link_loops if x.face not in pending), None)
+                if other is None or other.face.normal.dot(face.normal) < 0.999:
+                    continue
+                corners = {x.vert: x[layer].uv.copy() for x in other.face.loops}
+                a, b, c = (x.vert.co for x in other.face.loops)
+                ua, ub, uc = corners.values()
+                tip = loop.link_loop_prev
+                s, t = np.linalg.lstsq(np.c_[b - a, c - a], np.array(tip.vert.co - a), rcond=None)[0]
+                tip[layer].uv = ua + (ub - ua) * s + (uc - ua) * t
+                for shared in (loop, loop.link_loop_next):
+                    shared[layer].uv = corners[shared.vert]
+                attached.add(face)
+                break
+        if not attached:
+            break
+        pending -= attached
+    bm.to_mesh(mesh)
+    bm.free()
+
 
 bpy.ops.wm.open_mainfile(filepath=str(Path("chapel.blend").resolve()))
 scene = bpy.context.scene
@@ -66,6 +99,8 @@ bpy.ops.uv.smart_project(island_margin=0.001, margin_method="FRACTION")
 bpy.ops.object.mode_set(mode="OBJECT")
 uvs = {}
 for i, obj in objects:
+    if obj.active_material.name == "Plaster":
+        attach_slivers(obj.data)
     coords = np.empty((len(obj.data.loops), 2), dtype="f")
     obj.data.uv_layers["Lighting"].data.foreach_get("uv", coords.ravel())
     indices = np.empty(len(coords), dtype=np.int32)

@@ -40,7 +40,7 @@ scene.add(
     }),
   ),
 );
-scene.fog = new T.Fog(0xfaf0dc, 16, 158);
+scene.fog = new T.Fog(0xfaf0dc, 50, 330);
 const renderer = new T.WebGLRenderer({ antialias: true });
 document.body.append(renderer.domElement);
 renderer.shadowMap.enabled = true;
@@ -80,14 +80,14 @@ for (const [name, hex] of Object.entries(palette)) {
   });
   if (images[name]) {
     const map = new T.TextureLoader().load(
-      "data:image/jpeg;base64," + images[name],
+      "data:image/webp;base64," + images[name],
     );
     map.colorSpace = T.SRGBColorSpace;
     map.wrapS = map.wrapT = T.RepeatWrapping;
     mat.map = map;
     if (relief[name]) {
       const surface = new T.TextureLoader().load(
-        "data:image/jpeg;base64," + images[name + "Surface"],
+        "data:image/webp;base64," + images[name + "Surface"],
       );
       surface.wrapS = surface.wrapT = T.RepeatWrapping;
       mat.bumpMap = mat.roughnessMap = surface;

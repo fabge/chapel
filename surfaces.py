@@ -75,7 +75,7 @@ def bake():
     furrows = abs(np.sin(np.pi * (x * 22 + cloud * 0.57 + flecks * 0.13)))
     save("Bark", [81, 70, 53], 0.18 * noise((22, 2)) + 0.12 * cloud + 0.1 * grit - 0.42 * np.exp(-furrows * 6))
     streaks = noise((29, 3))
-    save("Copper", [95, 137, 129], 0.11 * cloud + 0.13 * streaks + 0.06 * flecks + 0.035 * grit)
+    save("Copper", [112, 141, 132], 0.11 * cloud + 0.13 * streaks + 0.06 * flecks + 0.035 * grit)
     veins = np.exp(-abs(np.sin(2 * np.pi * (x * 2 + y * 2 + 0.18 * cloud + 0.025 * flecks))) * 9)
     save("Marble", [86, 76, 58], 0.24 * cloud + 0.48 * veins + 0.1 * flecks + 0.06 * grit)
     tiles = np.array([[0.03, -0.05, 0.08], [-0.07, 0.06, -0.02], [0.01, -0.09, 0.05]])
@@ -85,7 +85,7 @@ def bake():
         tiles[(y * 3).astype(int), (x * 3).astype(int)] + 0.07 * cloud + 0.055 * flecks + 0.05 * grit + 0.12 * veins,
     )
     save("Blue", [147, 163, 180], 0.02 * grain + 0.016 * cloud + 0.01 * grit)
-    save("Sandstone", [148, 82, 70], 0.045 * cloud + 0.055 * flecks + 0.09 * grit)
+    save("Sandstone", [168, 106, 82], 0.045 * cloud + 0.055 * flecks + 0.09 * grit)
     save("Trim", [175, 151, 117], 0.08 * cloud + 0.09 * flecks + 0.11 * grit)
     save("Plaster", [245, 237, 220], 0.012 * cloud + 0.011 * flecks + 0.012 * grit)
     save("Grass", [88, 116, 53], 0.075 * cloud + 0.11 * flecks + 0.22 * grit)

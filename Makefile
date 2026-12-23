@@ -1,11 +1,14 @@
 PYTHON ?= python
-.PHONY: evaluate accept scene
+.PHONY: evaluate accept scene test
 
 scene:
 	$(PYTHON) walkthrough.py
 	$(PYTHON) icons.py
 	$(PYTHON) lighting.py
 	npm run build
+
+test:
+	node test.mjs
 
 evaluate:
 	mkdir -p review
@@ -18,7 +21,7 @@ accept:
 	cp review/*-Browser.png review/*-Cycles.png review/cameras.json review/baseline/
 
 .PHONY: publish
-publish:
+publish: test
 	git fetch origin gh-pages
 	@set -e; \
 	page=$$(git hash-object -w Walk.html); \
